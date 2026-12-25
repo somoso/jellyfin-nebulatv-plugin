@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html>
+<head><title>Nebula</title></head>
+<body>
+<div id="NebulaConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox,emby-select">
+  <div data-role="content">
+    <div class="content-primary">
+      <h2>Nebula</h2>
+      <p>Each person links their own Nebula account on the page below, and gets their own Nebula channel. Share the address with them: they don't need access to this dashboard.</p>
+      <p><a is="emby-linkbutton" class="button-link" id="NebulaLinkPage" target="_blank" rel="noopener"></a></p>
+      <form id="NebulaConfigForm">
+        <div class="selectContainer">
+          <label class="selectLabel" for="NebulaMaxHeight">Highest quality</label>
+          <select is="emby-select" id="NebulaMaxHeight" class="emby-select-withcolor emby-select">
+            <option value="2160">2160p</option>
+            <option value="1440">1440p</option>
+            <option value="1080">1080p</option>
+            <option value="720">720p</option>
+            <option value="480">480p</option>
+          </select>
+        </div>
+        <div class="inputContainer">
+          <label class="inputLabel inputLabelUnfocused" for="NebulaMaxItems">Most entries per folder</label>
+          <input is="emby-input" id="NebulaMaxItems" type="number" min="1" max="5000" required />
+          <div class="fieldDescription">Higher values make large channels complete but slower to open.</div>
+        </div>
+        <div class="inputContainer">
+          <label class="inputLabel inputLabelUnfocused" for="NebulaRefresh">Refresh folders after (minutes)</label>
+          <input is="emby-input" id="NebulaRefresh" type="number" min="1" max="180" required />
+        </div>
+        <div class="checkboxContainer">
+          <label class="emby-checkbox-label"><input is="emby-checkbox" id="NebulaPush" type="checkbox" /><span>Send watch progress to Nebula</span></label>
+        </div>
+        <div class="checkboxContainer">
+          <label class="emby-checkbox-label"><input is="emby-checkbox" id="NebulaPull" type="checkbox" /><span>Import watch progress from Nebula</span></label>
+        </div>
+        <button is="emby-button" type="submit" class="raised button-submit block"><span>Save</span></button>
+      </form>
+    </div>
+  </div>
+  <script type="text/javascript">
+    (function () {
+      var pluginId = '5b6c4e0e-6a0f-4b53-9c0a-2f7d3a1b8e41';
+      var page = document.querySelector('#NebulaConfigPage');
+      var get = function (id) { return page.querySelector('#Nebula' + id); };
+
+      page.addEventListener('pageshow', function () {
+        var link = get('LinkPage');
+        link.href = link.textContent = ApiClient.getUrl('Nebula/Link');
+        Dashboard.showLoadingMsg();
+        ApiClient.getPluginConfiguration(pluginId).then(function (config) {
+          get('MaxHeight').value = config.MaxHeight;
+          get('MaxItems').value = config.MaxItemsPerFolder;
+          get('Refresh').value = config.RefreshMinutes;
+          get('Push').checked = config.PushProgress;
+          get('Pull').checked = config.PullProgress;
+          Dashboard.hideLoadingMsg();
+        });
+      });
+
+      get('ConfigForm').addEventListener('submit', function (e) {
+        e.preventDefault();
+        Dashboard.showLoadingMsg();
+        ApiClient.getPluginConfiguration(pluginId).then(function (config) {
+          config.MaxHeight = parseInt(get('MaxHeight').value, 10);
+          config.MaxItemsPerFolder = parseInt(get('MaxItems').value, 10);
+          config.RefreshMinutes = parseInt(get('Refresh').value, 10);
+          config.PushProgress = get('Push').checked;
+          config.PullProgress = get('Pull').checked;
+          return ApiClient.updatePluginConfiguration(pluginId, config);
+        }).then(Dashboard.processPluginConfigurationUpdateResult);
+      });
+    })();
+  </script>
+</div>
+</body>
+</html>

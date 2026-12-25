@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Link Nebula</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #101010; color: #eee; font: 16px/1.5 system-ui, sans-serif; }
+  main { box-sizing: border-box; width: 100%; max-width: 25rem; padding: 1.5rem; }
+  h1 { font-size: 1.5rem; margin: 0 0 .5rem; }
+  p { color: #bbb; margin: .5rem 0 1rem; }
+  label { display: block; margin: 0 0 1rem; font-size: .9rem; color: #bbb; }
+  input { box-sizing: border-box; display: block; width: 100%; margin-top: .25rem; padding: .7rem; font: inherit; color: #eee; background: #242424; border: 1px solid #555; border-radius: 4px; }
+  button { width: 100%; padding: .75rem; font: inherit; font-weight: 600; color: #fff; background: #0078a8; border: 0; border-radius: 4px; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.danger { background: #a33; }
+  :focus-visible { outline: 2px solid #00a4dc; outline-offset: 2px; }
+  details { margin-bottom: 1rem; }
+  summary { cursor: pointer; color: #bbb; }
+  a { color: #4cc3ee; }
+  code { background: #242424; padding: 0 .25rem; overflow-wrap: anywhere; }
+  #message { min-height: 1.5rem; color: #ff9d9d; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Link Nebula</h1>
+  <p id="status">Loading…</p>
+
+  <form id="signin" hidden>
+    <label>Jellyfin user name <input name="user" autocomplete="username" required></label>
+    <label>Jellyfin password <input name="password" type="password" autocomplete="current-password"></label>
+    <button>Sign in to Jellyfin</button>
+  </form>
+
+  <form id="link" hidden>
+    <label>Nebula email <input name="email" type="email" autocomplete="off"></label>
+    <label>Nebula password <input name="password" type="password" autocomplete="off"></label>
+    <details>
+      <summary>Use an API key instead</summary>
+      <p>For accounts without a password. Sign in at nebula.tv, then copy the value of the cookie <code>nebula_auth.apiToken</code> from your browser's developer tools.</p>
+      <label>API key <input name="apiKey" type="password" autocomplete="off"></label>
+    </details>
+    <button>Link account</button>
+    <p>Your password is sent to Nebula once and not stored. This server keeps the key Nebula returns.</p>
+  </form>
+
+  <div id="linked" hidden>
+    <button class="danger" id="unlink">Unlink account</button>
+    <p><a href="../web/">Open Jellyfin</a></p>
+  </div>
+
+  <p id="message" role="alert"></p>
+</main>
+<script>
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  let token = null;
+
+  function deviceId() {
+    const key = 'nebula_link_device';
+    let id = localStorage.getItem(key);
+    if (!id) {
+      id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+      localStorage.setItem(key, id);
+    }
+    return id;
+  }
+
+  // Paths are relative so that this works when Jellyfin is served from a subfolder.
+  async function api(method, path, body) {
+    let auth = `MediaBrowser Client="Nebula Link", Device="Browser", DeviceId="${deviceId()}", Version="1.0.0"`;
+    if (token) auth += `, Token="${token}"`;
+    const response = await fetch(path, {
+      method,
+      headers: { Authorization: auth, 'Content-Type': 'application/json' },
+      body: body && JSON.stringify(body)
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok) {
+      const error = new Error((data && (data.Message || data.message)) || `Something went wrong (${response.status}).`);
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  }
+
+  function show(section, status) {
+    for (const id of ['signin', 'link', 'linked']) $(id).hidden = id !== section;
+    $('status').textContent = status;
+  }
+
+  function showAccount(account) {
+    if (!account.Linked) {
+      show('link', 'Sign in to your Nebula account to watch it in Jellyfin.');
+    } else if (account.RestartRequired) {
+      show('linked', 'Your account is linked. Ask your administrator to restart Jellyfin to make your Nebula channel appear.');
+    } else {
+      show('linked', 'Your account is linked. Your Nebula channel is on the Jellyfin home screen.');
+    }
+  }
+
+  async function start() {
+    // Reuse the session of the web client, which is on the same origin.
+    const info = await api('GET', '../System/Info/Public');
+    try {
+      const servers = JSON.parse(localStorage.getItem('jellyfin_credentials')).Servers;
+      token = servers.find(s => s.Id === info.Id && s.AccessToken).AccessToken;
+      showAccount(await api('GET', 'Account'));
+    } catch (error) {
+      if (error.status && error.status !== 401) throw error;
+      token = null;
+      show('signin', 'Sign in to Jellyfin first.');
+    }
+  }
+
+  async function run(button, action) {
+    $('message').textContent = '';
+    button.disabled = true;
+    try {
+      await action();
+    } catch (error) {
+      $('message').textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  $('signin').addEventListener('submit', event => {
+    event.preventDefault();
+    const form = event.target;
+    run(form.querySelector('button'), async () => {
+      try {
+        const result = await api('POST', '../Users/AuthenticateByName', { Username: form.user.value, Pw: form.password.value });
+        token = result.AccessToken;
+      } catch (error) {
+        throw error.status === 401 ? new Error('Wrong Jellyfin user name or password.') : error;
+      }
+      form.reset();
+      showAccount(await api('GET', 'Account'));
+    });
+  });
+
+  $('link').addEventListener('submit', event => {
+    event.preventDefault();
+    const form = event.target;
+    run(form.querySelector('button'), async () => {
+      const account = await api('POST', 'Account', {
+        Email: form.email.value, Password: form.password.value, ApiKey: form.apiKey.value
+      });
+      form.reset();
+      showAccount(account);
+    });
+  });
+
+  $('unlink').addEventListener('click', event => run(event.target, async () => showAccount(await api('DELETE', 'Account'))));
+
+  start().catch(error => { show(null, ''); $('message').textContent = error.message; });
+})();
+</script>
+</body>
+</html>

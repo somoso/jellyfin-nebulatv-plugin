@@ -1,0 +1,60 @@
+# Nebula for Jellyfin
+
+Watch [nebula.tv](https://nebula.tv) in Jellyfin with your own Nebula account. Each Jellyfin user links their own account and gets their own channel with:
+
+- **Library:** latest videos from the channels you follow, followed channels, Watch Later and watch history
+- **Explore:** newest videos, Nebula Originals, Plus and First, categories, and all channels
+- **Watch progress in both directions:** start in Jellyfin and continue on Nebula, or the other way round
+- **Subtitles**, and a quality limit set by the administrator
+
+This is an unofficial plugin, not affiliated with Nebula. It needs an active Nebula subscription and relies on Nebula's undocumented web API, which can change at any time.
+
+## Install
+
+Needs Jellyfin 12.0 or newer. To build it you need the .NET 10 SDK and Python 3:
+
+```bash
+./package.sh
+```
+
+Unpack `artifacts/nebula_VERSION.zip` into the `plugins` folder of Jellyfin's data folder (`/config/data/plugins` or `/config/plugins` in most Docker images, `/var/lib/jellyfin/plugins` on Linux) and restart Jellyfin.
+
+## Link an account
+
+Every user opens `http://YOUR-JELLYFIN/Nebula/Link`, signs in to Jellyfin if asked, and enters their Nebula login. The channel then appears on their home screen. Administrators find the address and the settings under Dashboard → Plugins → Nebula.
+
+- If your Nebula account has no password, use the API key option on that page.
+- Users who may only access selected channels need the new channel enabled in their user settings.
+- Three people can link an account between two server restarts. Beyond that, the page asks for a restart.
+
+The password goes to Nebula once and is not stored. The key that Nebula returns is kept in `plugins/configurations/Jellyfin.Plugin.Nebula.accounts.json`, unencrypted but readable only by the account Jellyfin runs as. Treat that file, and backups of it, like a password. Unlinking deletes the key.
+
+## Good to know
+
+- **Privacy between users:** others don't see your channel, in search either. Jellyfin does not check this for requests made directly to its API with an item's id, though. For a strict separation, turn off "Enable access to all channels" for the other users.
+- **Large folders** stop at 200 entries by default. Raise the limit in the settings.
+- **New videos** show up within 30 minutes by default, and progress from Nebula within 15 (the scheduled task "Import Nebula watch progress").
+- **Short videos:** Jellyfin counts videos under 5 minutes as watched once they start playing, and doesn't keep a position in the first 5% of any video. Both can be changed under Dashboard → Playback → Resume.
+- **Playback** always goes through your server, which repackages the stream without re-encoding it when the player supports the format.
+- Podcasts and classes are not included.
+
+## Development
+
+```bash
+dotnet test
+```
+
+The end-to-end tests run a real Jellyfin server against a stand-in for Nebula. They need `ffmpeg`, `python3` and a Jellyfin server:
+
+```bash
+tests/e2e/run.sh jellyfin
+```
+
+| Folder | Purpose |
+| --- | --- |
+| `Accounts` | Linked accounts, and the channel each one gets |
+| `Api` | Nebula API client |
+| `Channels` | Library and explore folders |
+| `Playback` | Playlists and subtitles for FFmpeg |
+| `Sync` | Watch progress in both directions |
+| `Web` | Account page, settings page and HTTP endpoints |

@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Jellyfin.Plugin.Nebula/Jellyfin.Plugin.Nebula.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Jellyfin.Plugin.Nebula.Tests/Jellyfin.Plugin.Nebula.Tests.csproj" />
+  </Folder>
+</Solution>
