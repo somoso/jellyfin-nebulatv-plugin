@@ -32,6 +32,7 @@ Every user opens `http://YOUR-JELLYFIN/Nebula/Link`, signs in to Jellyfin if ask
 
 - Use HTTPS, unless you open the page on the server itself. Without it, others on the network could read the key while it is sent, and the page warns about that.
 - Jellyfin can't sign in with your email and password, because Nebula asks for a captcha.
+- After ten attempts within ten minutes, the page asks you to wait.
 - If the channel stops loading, the key may have expired. Sign in at nebula.tv again and link the new one.
 - Users who may only access selected channels need the new channel enabled in their user settings.
 - Three people can link an account between two server restarts. Beyond that, the page asks for a restart.

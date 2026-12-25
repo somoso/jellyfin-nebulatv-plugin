@@ -21,6 +21,7 @@ public class NebulaController(
     NebulaClient client,
     StreamService streams,
     ProgressSyncService progressSync,
+    LinkLimiter limiter,
     IUserManager userManager,
     ILogger<NebulaController> logger) : ControllerBase
 {
@@ -52,14 +53,19 @@ public class NebulaController(
             return Forbid();
         }
 
+        var apiKey = CleanApiKey(request.ApiKey);
+        if (apiKey.Length == 0)
+        {
+            return BadRequest(new ErrorMessage("Paste your Nebula key."));
+        }
+
+        if (limiter.TryBegin(userId) is { } refusal)
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new ErrorMessage(refusal));
+        }
+
         try
         {
-            var apiKey = CleanApiKey(request.ApiKey);
-            if (apiKey.Length == 0)
-            {
-                return BadRequest(new ErrorMessage("Paste your Nebula key."));
-            }
-
             await client.VerifyApiKeyAsync(apiKey, cancellationToken).ConfigureAwait(false);
 
             Reset(userId);
@@ -77,6 +83,10 @@ public class NebulaController(
         {
             logger.LogError("Could not link a Nebula account: {Reason}", ex.Message);
             return StatusCode(StatusCodes.Status502BadGateway, new ErrorMessage(ex.Message));
+        }
+        finally
+        {
+            limiter.End(userId);
         }
     }
 
