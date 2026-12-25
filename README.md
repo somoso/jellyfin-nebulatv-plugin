@@ -52,6 +52,8 @@ The key is kept in `plugins/configurations/Jellyfin.Plugin.Nebula.accounts.json`
 dotnet test
 ```
 
+After changing a package, run `dotnet restore` and commit the changed `packages.lock.json` files. The release workflow only accepts what they list.
+
 The end-to-end tests run a real Jellyfin server against a stand-in for Nebula. They need `ffmpeg`, `python3` and a Jellyfin server:
 
 ```bash
@@ -70,6 +72,6 @@ tests/e2e/run.sh jellyfin
 ### Publish a release
 
 1. Raise `<Version>` in `Directory.Build.props` and merge it into `main`.
-2. On GitHub, open Actions → Publish → Run workflow on `main`. Pushing a tag such as `v1.0.1.0` does the same.
+2. On GitHub, open Actions → Publish → Run workflow on `main`. Pushing a tag such as `v1.0.2.0` does the same, if its commit is on `main`.
 
 The workflow runs the unit tests, creates the GitHub release and adds the version to the manifest that Jellyfin reads. Don't create the release by hand, as the workflow stops if it already exists. Each version can only be published once.
