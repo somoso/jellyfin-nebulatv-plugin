@@ -1,0 +1,65 @@
+name: Publish
+
+# Publishes the version in Directory.Build.props for Jellyfin's plugin catalogue.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+# Two runs at once could each publish a manifest without the other's version.
+concurrency: publish
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Check version
+        run: |
+          version=$(sed -n 's|.*<Version>\(.*\)</Version>.*|\1|p' Directory.Build.props)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match version $version in Directory.Build.props."
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = branch ] && [ "$GITHUB_REF_NAME" != "${{ github.event.repository.default_branch }}" ]; then
+            echo "::error::Run this on the default branch."
+            exit 1
+          fi
+          releases=$(gh release list --limit 1000 --json tagName --jq '.[].tagName')
+          if printf '%s\n' "$releases" | grep -qxF "v$version"; then
+            echo "::error::Version $version is already published. Raise <Version> in Directory.Build.props."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Test
+        run: dotnet test
+
+      - name: Package
+        run: ./package.sh
+
+      - name: Update manifest
+        run: |
+          # Earlier versions stay available, so start from the manifest of the latest release.
+          latest=$(gh release list --limit 1000 --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
+          if [ -n "$latest" ]; then
+            gh release download "$latest" --pattern manifest.json --dir artifacts
+          fi
+          url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases
+          python3 .github/update_manifest.py "artifacts/Nebula_$VERSION/meta.json" "artifacts/nebula_$VERSION.zip" \
+            "$url/download/v$VERSION/nebula_$VERSION.zip" "$url/tag/v$VERSION" artifacts/manifest.json
+
+      - name: Release
+        run: |
+          gh release create "v$VERSION" "artifacts/nebula_$VERSION.zip" artifacts/manifest.json \
+            --target "$GITHUB_SHA" --title "$VERSION" --generate-notes --latest
