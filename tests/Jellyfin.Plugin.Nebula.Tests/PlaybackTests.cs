@@ -59,6 +59,7 @@ public sealed class PlaybackTests : IDisposable
         var first = tickets.Issue(user, "1");
         Assert.NotEqual(first, tickets.Issue(user, "2"));
 
+        Assert.InRange(StreamTickets.MaxLifetime, TimeSpan.Zero, TimeSpan.FromDays(7));
         var step = TimeSpan.FromHours(12);
         for (var age = TimeSpan.Zero; age < StreamTickets.MaxLifetime - StreamTickets.MinRemaining; age += step)
         {
@@ -72,12 +73,30 @@ public sealed class PlaybackTests : IDisposable
         Assert.NotEqual(first, second);
         Assert.Equal((user, "1"), tickets.Redeem(first));
 
-        _clock.Advance(step);
+        _clock.Advance(StreamTickets.MinRemaining - step);
         Assert.NotNull(tickets.Redeem(first));
         _clock.Advance(TimeSpan.FromSeconds(1));
         Assert.Null(tickets.Redeem(first));
         Assert.Equal((user, "1"), tickets.Redeem(second));
         Assert.Equal(second, tickets.Issue(user, "1"));
+    }
+
+    [Fact]
+    public void AVideoCanBePausedOverAWeekend()
+    {
+        var tickets = new StreamTickets(_clock);
+        var user = Guid.NewGuid();
+        var ticket = tickets.Issue(user, "1");
+
+        // Even if the ticket is as old as it can be when it is given out again.
+        for (var i = 0; i < 2; i++)
+        {
+            _clock.Advance((StreamTickets.MaxLifetime - StreamTickets.MinRemaining) / 2);
+            Assert.Equal(ticket, tickets.Issue(user, "1"));
+        }
+
+        _clock.Advance(new DateTime(2026, 1, 5, 9, 0, 0) - new DateTime(2026, 1, 2, 18, 0, 0)); // Friday evening to Monday morning.
+        Assert.NotNull(tickets.Redeem(ticket));
     }
 
     [Fact]

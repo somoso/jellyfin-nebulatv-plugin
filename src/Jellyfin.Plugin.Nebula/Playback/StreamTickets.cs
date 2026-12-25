@@ -6,13 +6,16 @@ namespace Jellyfin.Plugin.Nebula.Playback;
 /// <summary>Unguessable keys that each give access to one user's stream of one video for a while.</summary>
 internal sealed class StreamTickets(TimeProvider time)
 {
-    /// <summary>How long a ticket works without being used.</summary>
-    internal static readonly TimeSpan IdleLifetime = TimeSpan.FromHours(24);
+    /// <summary>How long a ticket works without being used, enough for a video that is paused over a weekend.</summary>
+    internal static readonly TimeSpan IdleLifetime = TimeSpan.FromDays(3);
 
-    /// <summary>How long a ticket works at most, enough for a video that is paused for a weekend.</summary>
-    internal static readonly TimeSpan MaxLifetime = TimeSpan.FromHours(72);
+    /// <summary>How long a ticket works at most, however often it is used.</summary>
+    internal static readonly TimeSpan MaxLifetime = TimeSpan.FromDays(7);
 
-    /// <summary>What a ticket has to have left to be given out again.</summary>
+    /// <summary>
+    /// What a ticket has to have left to be given out again. A playback keeps the ticket it started with,
+    /// so this is how long after starting it can at least be continued.
+    /// </summary>
     internal static readonly TimeSpan MinRemaining = IdleLifetime;
 
     private readonly ConcurrentDictionary<string, Ticket> _tickets = new(StringComparer.Ordinal);
