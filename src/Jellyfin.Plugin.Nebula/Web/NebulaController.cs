@@ -54,15 +54,10 @@ public class NebulaController(
 
         try
         {
-            var apiKey = request.ApiKey?.Trim();
-            if (string.IsNullOrEmpty(apiKey))
+            var apiKey = CleanApiKey(request.ApiKey);
+            if (apiKey.Length == 0)
             {
-                if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrEmpty(request.Password))
-                {
-                    return BadRequest(new ErrorMessage("Enter your Nebula email and password, or an API key."));
-                }
-
-                apiKey = await client.LoginAsync(request.Email.Trim(), request.Password, cancellationToken).ConfigureAwait(false);
+                return BadRequest(new ErrorMessage("Paste your Nebula key."));
             }
 
             await client.VerifyApiKeyAsync(apiKey, cancellationToken).ConfigureAwait(false);
@@ -73,10 +68,10 @@ public class NebulaController(
             logger.LogInformation("Linked a Nebula account for user {User}", userId);
             return Ok(GetStatus(userId));
         }
-        catch (NebulaAuthException ex)
+        catch (NebulaAuthException)
         {
             // Not 401, which would tell clients that their Jellyfin session is over.
-            return BadRequest(new ErrorMessage(ex.Message));
+            return BadRequest(new ErrorMessage("Nebula did not accept that key. Check that you are signed in at nebula.tv and copied the whole value."));
         }
         catch (NebulaException ex)
         {
@@ -115,6 +110,20 @@ public class NebulaController(
     public Task<ActionResult> GetSubtitle([FromRoute] string ticket, [FromRoute] int index, CancellationToken cancellationToken)
         => ServeAsync(() => streams.GetSubtitleAsync(ticket, index, cancellationToken), "text/vtt; charset=utf-8");
 
+    /// <summary>Accepts the key however browsers copy it: alone, quoted, or as a whole cookie.</summary>
+    internal static string CleanApiKey(string? input)
+    {
+        const string Cookie = "nebula_auth.apiToken";
+        var key = input?.Trim() ?? string.Empty;
+        var start = key.IndexOf(Cookie, StringComparison.Ordinal);
+        if (start >= 0)
+        {
+            key = key[(start + Cookie.Length)..].TrimStart('"', '\'', ':', '=', ' ', '\t').Split(';')[0];
+        }
+
+        return Uri.UnescapeDataString(key.Trim('"', '\'', ';', ' ', '\t'));
+    }
+
     private async Task<ActionResult> ServeAsync(Func<Task<string?>> load, string contentType)
     {
         Response.Headers.CacheControl = "no-store";
@@ -145,8 +154,8 @@ public class NebulaController(
     private Guid? GetUserId()
         => Guid.TryParse(User.FindFirstValue("Jellyfin-UserId"), out var id) && id != Guid.Empty ? id : null;
 
-    /// <summary>What a user links with: an email and password, or an API key.</summary>
-    public sealed record LinkRequest(string? Email, string? Password, string? ApiKey)
+    /// <summary>What a user links with.</summary>
+    public sealed record LinkRequest(string? ApiKey)
     {
         /// <summary>Keeps the credentials out of logs.</summary>
         public override string ToString() => nameof(LinkRequest);

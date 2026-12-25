@@ -1,7 +1,7 @@
 """A stand-in for the parts of Nebula's API that the plugin uses.
 
 Usage: mock_nebula.py PORT MEDIA_DIR   (MEDIA_DIR is filled by make_media.sh)
-Accounts: alice@example.com and bob@example.com, password "nebula".
+Accounts: alice and bob, with the API keys "key-alice" and "key-bob".
 GET /_state returns all progress and the requests that changed it.
 """
 import base64, json, sys, time
@@ -64,11 +64,6 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = urlsplit(self.path).path
         body = self.body()
-        if path == "/auth/login/":
-            name = body.get("email", "").split("@")[0]
-            if name in FOLLOWING and body.get("password") == "nebula":
-                return self.reply(200, {"key": f"key-{name}"})
-            return self.reply(400, {"non_field_errors": ["bad"]})
         if path == "/authorization/":
             name = self.headers.get("Authorization", "").removeprefix("Token key-")
             known = name in FOLLOWING

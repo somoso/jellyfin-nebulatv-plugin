@@ -28,13 +28,14 @@ To install a build of your own instead, run `./package.sh` (needs the .NET 10 SD
 
 ## Link an account
 
-Every user opens `http://YOUR-JELLYFIN/Nebula/Link`, signs in to Jellyfin if asked, and enters their Nebula login. The channel then appears on their home screen. Administrators find the address and the settings under Dashboard → Plugins → Nebula.
+Every user opens `http://YOUR-JELLYFIN/Nebula/Link`, signs in to Jellyfin if asked, and pastes their Nebula key. The page explains where to find it: it is the cookie `nebula_auth.apiToken` in a browser that is signed in at nebula.tv. The channel then appears on their home screen. Administrators find the address and the settings under Dashboard → Plugins → Nebula.
 
-- If your Nebula account has no password, use the API key option on that page.
+- Jellyfin can't sign in with your email and password, because Nebula asks for a captcha.
+- If the channel stops loading, the key may have expired. Sign in at nebula.tv again and link the new one.
 - Users who may only access selected channels need the new channel enabled in their user settings.
 - Three people can link an account between two server restarts. Beyond that, the page asks for a restart.
 
-The password goes to Nebula once and is not stored. The key that Nebula returns is kept in `plugins/configurations/Jellyfin.Plugin.Nebula.accounts.json`, unencrypted but readable only by the account Jellyfin runs as. Treat that file, and backups of it, like a password. Unlinking deletes the key.
+The key is kept in `plugins/configurations/Jellyfin.Plugin.Nebula.accounts.json`, unencrypted but readable only by the account Jellyfin runs as. Treat that file, and backups of it, like a password. Unlinking deletes the key.
 
 ## Good to know
 

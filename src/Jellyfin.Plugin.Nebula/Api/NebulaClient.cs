@@ -18,32 +18,11 @@ public sealed class NebulaClient(IHttpClientFactory httpClientFactory, AccountSt
     private static readonly TimeSpan _requestTimeout = TimeSpan.FromSeconds(30);
 
     // Overridable so that the plugin can be run against a stand-in during development.
-    private static readonly Uri _loginUrl = Endpoint("NEBULA_LOGIN_URL", "https://nebula.tv/auth/login/");
     private static readonly Uri _authorizationUrl = Endpoint("NEBULA_AUTHORIZATION_URL", "https://users.api.nebula.app/api/v1/authorization/");
     private static readonly Uri _content = Endpoint("NEBULA_CONTENT_URL", "https://content.api.nebula.app/");
 
     private readonly ConcurrentDictionary<string, AccessToken> _tokens = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _authorizeLock = new(1, 1);
-
-    /// <summary>Exchanges an email and password for a long-lived API key.</summary>
-    public async Task<string> LoginAsync(string email, string password, CancellationToken cancellationToken)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Post, _loginUrl)
-        {
-            Content = ToJson(new { email, password })
-        };
-        using var response = await SendAsync(request, cancellationToken).ConfigureAwait(false);
-        if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized)
-        {
-            throw new NebulaAuthException("Nebula did not accept that email and password.", response.StatusCode);
-        }
-
-        EnsureSuccess(response);
-        var login = await ReadAsync<LoginResponse>(response, cancellationToken).ConfigureAwait(false);
-        return string.IsNullOrEmpty(login.Key)
-            ? throw new NebulaException("Nebula did not return an API key for this login.")
-            : login.Key;
-    }
 
     /// <summary>Checks that an API key belongs to a signed-in Nebula account.</summary>
     public Task VerifyApiKeyAsync(string apiKey, CancellationToken cancellationToken)
@@ -273,8 +252,6 @@ public sealed class NebulaClient(IHttpClientFactory httpClientFactory, AccountSt
             throw new NebulaException($"Could not reach Nebula: {ex.Message}");
         }
     }
-
-    private sealed record LoginResponse([property: JsonPropertyName("key")] string? Key);
 
     private sealed record AuthorizationResponse([property: JsonPropertyName("token")] string? Token);
 }

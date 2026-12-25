@@ -1,6 +1,7 @@
 using Jellyfin.Plugin.Nebula.Accounts;
 using Jellyfin.Plugin.Nebula.Api;
 using Jellyfin.Plugin.Nebula.Channels;
+using Jellyfin.Plugin.Nebula.Web;
 
 namespace Jellyfin.Plugin.Nebula.Tests;
 
@@ -45,6 +46,17 @@ public sealed class AccountTests : IDisposable
         Assert.Null(slots.GetAccount(0));
         Assert.True(slots.Assign(bob));
     }
+
+    [Theory]
+    [InlineData(" abc123\n", "abc123")]
+    [InlineData("\"abc123\"", "abc123")]
+    [InlineData("nebula_auth.apiToken=abc123; other=1", "abc123")]
+    [InlineData("nebula_auth.apiToken:\"abc123\"", "abc123")]
+    [InlineData("nebula_auth.apiToken\tabc123", "abc123")]
+    [InlineData("abc%3D", "abc=")]
+    [InlineData(null, "")]
+    public void AcceptsKeyAsCopied(string? input, string expected)
+        => Assert.Equal(expected, NebulaController.CleanApiKey(input));
 
     [Fact]
     public void ItemPathRoundTrips()
