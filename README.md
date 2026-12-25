@@ -30,6 +30,7 @@ To install a build of your own instead, run `./package.sh` (needs the .NET 10 SD
 
 Every user opens `http://YOUR-JELLYFIN/Nebula/Link`, signs in to Jellyfin if asked, and pastes their Nebula key. The page explains where to find it: it is the cookie `nebula_auth.apiToken` in a browser that is signed in at nebula.tv. The channel then appears on their home screen. Administrators find the address and the settings under Dashboard → Plugins → Nebula.
 
+- Use HTTPS, unless you open the page on the server itself. Without it, others on the network could read the key while it is sent, and the page warns about that.
 - Jellyfin can't sign in with your email and password, because Nebula asks for a captcha.
 - If the channel stops loading, the key may have expired. Sign in at nebula.tv again and link the new one.
 - Users who may only access selected channels need the new channel enabled in their user settings.

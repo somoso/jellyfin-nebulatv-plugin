@@ -22,6 +22,7 @@
   b { color: #eee; }
   a { color: #4cc3ee; }
   code, kbd { background: #242424; padding: 0 .25rem; overflow-wrap: anywhere; }
+  #insecure { padding: .75rem; color: #ffd9a0; background: #3a2a10; border: 1px solid #b97a1a; border-radius: 4px; }
   #message { min-height: 1.5rem; color: #ff9d9d; }
   [hidden] { display: none !important; }
 </style>
@@ -44,6 +45,7 @@
       <li>Open the <b>Application</b> tab (Chrome, Edge) or <b>Storage</b> tab (Firefox, Safari), then <b>Cookies</b> and <b>https://nebula.tv</b>.</li>
       <li>Copy the value of <code>nebula_auth.apiToken</code> and paste it here.</li>
     </ol>
+    <p id="insecure" hidden><b>This connection isn't encrypted.</b> Others on the network could read your key when you send it. If your server has an address that starts with <code>https://</code>, open this page there instead.</p>
     <label>Nebula key <input name="apiKey" type="password" autocomplete="off" required></label>
     <button>Link account</button>
     <p>Nebula asks for a captcha when signing in, so Jellyfin can't do it for you. The key gives access to your account: this server stores it, and you shouldn't share it with anyone else.</p>
@@ -61,6 +63,9 @@
   'use strict';
   const $ = id => document.getElementById(id);
   let token = null;
+
+  const local = /^(localhost|.*\.localhost|127(\.\d+){3}|\[::1\])$/.test(location.hostname);
+  $('insecure').hidden = location.protocol === 'https:' || local;
 
   function deviceId() {
     const key = 'nebula_link_device';
