@@ -1,5 +1,3 @@
-using System.Collections.Concurrent;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Jellyfin.Plugin.Nebula.Api;
@@ -15,18 +13,15 @@ namespace Jellyfin.Plugin.Nebula.Playback;
 /// FFmpeg reads the playlist again whenever the viewer seeks. Going through this server means it gets
 /// one with fresh credentials each time, and those never appear in media info, logs or clients.
 /// </remarks>
-public sealed partial class StreamService(NebulaClient client, IServerApplicationHost applicationHost)
+public sealed partial class StreamService(NebulaClient client, IServerApplicationHost applicationHost, TimeProvider? timeProvider = null)
 {
-    private static readonly TimeSpan _ticketLifetime = TimeSpan.FromHours(24);
-
-    private readonly ConcurrentDictionary<string, Ticket> _tickets = new(StringComparer.Ordinal);
-    private readonly Lock _ticketLock = new();
+    private readonly StreamTickets _tickets = new(timeProvider ?? TimeProvider.System);
 
     /// <summary>Describes how to play a video.</summary>
     public async Task<MediaSourceInfo> CreateMediaSourceAsync(Guid userId, string videoId, CancellationToken cancellationToken)
     {
         var master = await LoadAsync(userId, videoId, cancellationToken).ConfigureAwait(false);
-        var address = $"{applicationHost.GetApiUrlForLocalAccess()}/Nebula/Stream/{IssueTicket(userId, videoId)}";
+        var address = $"{applicationHost.GetApiUrlForLocalAccess()}/Nebula/Stream/{_tickets.Issue(userId, videoId)}";
 
         // Index -1 tells Jellyfin to let FFmpeg find the tracks, as their order isn't known up front.
         var streams = new List<MediaStream>
@@ -84,14 +79,14 @@ public sealed partial class StreamService(NebulaClient client, IServerApplicatio
 
     /// <summary>Gets the playlist for a ticket, or null if the ticket isn't valid.</summary>
     public async Task<string?> GetPlaylistAsync(string ticket, CancellationToken cancellationToken)
-        => Redeem(ticket) is { } video
+        => _tickets.Redeem(ticket) is { } video
             ? (await LoadAsync(video.UserId, video.VideoId, cancellationToken).ConfigureAwait(false)).Playlist
             : null;
 
     /// <summary>Gets a subtitle track as a single WebVTT file, or null if there is no such track.</summary>
     public async Task<string?> GetSubtitleAsync(string ticket, int index, CancellationToken cancellationToken)
     {
-        if (Redeem(ticket) is not { } video)
+        if (_tickets.Redeem(ticket) is not { } video)
         {
             return null;
         }
@@ -120,13 +115,7 @@ public sealed partial class StreamService(NebulaClient client, IServerApplicatio
     /// <summary>Invalidates everything handed out for a user.</summary>
     public void Revoke(Guid userId)
     {
-        foreach (var (key, ticket) in _tickets)
-        {
-            if (ticket.UserId == userId)
-            {
-                _tickets.TryRemove(key, out _);
-            }
-        }
+        _tickets.Revoke(userId);
     }
 
     /// <summary>Merges WebVTT segments, dropping repeated headers and cues that span two segments.</summary>
@@ -164,41 +153,4 @@ public sealed partial class StreamService(NebulaClient client, IServerApplicatio
             throw new NebulaException("Nebula did not return a playlist for this video.");
         }
     }
-
-    private string IssueTicket(Guid userId, string videoId)
-    {
-        lock (_ticketLock)
-        {
-            var now = DateTime.UtcNow;
-            var existing = default(string);
-            foreach (var (key, ticket) in _tickets)
-            {
-                if (now - ticket.LastUsed > _ticketLifetime)
-                {
-                    _tickets.TryRemove(key, out _);
-                }
-                else if (ticket.UserId == userId && ticket.VideoId == videoId)
-                {
-                    existing = key;
-                }
-            }
-
-            existing ??= Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-            _tickets[existing] = new Ticket(userId, videoId, now);
-            return existing;
-        }
-    }
-
-    private Ticket? Redeem(string key)
-    {
-        if (!_tickets.TryGetValue(key, out var ticket) || DateTime.UtcNow - ticket.LastUsed > _ticketLifetime)
-        {
-            return null;
-        }
-
-        _tickets.TryUpdate(key, ticket with { LastUsed = DateTime.UtcNow }, ticket);
-        return ticket;
-    }
-
-    private sealed record Ticket(Guid UserId, string VideoId, DateTime LastUsed);
 }
