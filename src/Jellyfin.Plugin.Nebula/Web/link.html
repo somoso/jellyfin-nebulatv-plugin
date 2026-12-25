@@ -17,10 +17,11 @@
   button:disabled { opacity: .5; cursor: default; }
   button.danger { background: #a33; }
   :focus-visible { outline: 2px solid #00a4dc; outline-offset: 2px; }
-  details { margin-bottom: 1rem; }
-  summary { cursor: pointer; color: #bbb; }
+  ol { padding-left: 1.25rem; color: #bbb; }
+  li { margin-bottom: .5rem; }
+  b { color: #eee; }
   a { color: #4cc3ee; }
-  code { background: #242424; padding: 0 .25rem; overflow-wrap: anywhere; }
+  code, kbd { background: #242424; padding: 0 .25rem; overflow-wrap: anywhere; }
   #message { min-height: 1.5rem; color: #ff9d9d; }
   [hidden] { display: none !important; }
 </style>
@@ -37,15 +38,15 @@
   </form>
 
   <form id="link" hidden>
-    <label>Nebula email <input name="email" type="email" autocomplete="off"></label>
-    <label>Nebula password <input name="password" type="password" autocomplete="off"></label>
-    <details>
-      <summary>Use an API key instead</summary>
-      <p>For accounts without a password. Sign in at nebula.tv, then copy the value of the cookie <code>nebula_auth.apiToken</code> from your browser's developer tools.</p>
-      <label>API key <input name="apiKey" type="password" autocomplete="off"></label>
-    </details>
+    <ol>
+      <li>On a computer, <a href="https://nebula.tv/login" target="_blank" rel="noopener">sign in at nebula.tv</a>.</li>
+      <li>On that page, press <kbd>F12</kbd> to open the developer tools.</li>
+      <li>Open the <b>Application</b> tab (Chrome, Edge) or <b>Storage</b> tab (Firefox, Safari), then <b>Cookies</b> and <b>https://nebula.tv</b>.</li>
+      <li>Copy the value of <code>nebula_auth.apiToken</code> and paste it here.</li>
+    </ol>
+    <label>Nebula key <input name="apiKey" type="password" autocomplete="off" required></label>
     <button>Link account</button>
-    <p>Your password is sent to Nebula once and not stored. This server keeps the key Nebula returns.</p>
+    <p>Nebula asks for a captcha when signing in, so Jellyfin can't do it for you. The key gives access to your account: this server stores it, and you shouldn't share it with anyone else.</p>
   </form>
 
   <div id="linked" hidden>
@@ -96,7 +97,7 @@
 
   function showAccount(account) {
     if (!account.Linked) {
-      show('link', 'Sign in to your Nebula account to watch it in Jellyfin.');
+      show('link', 'Connect your Nebula account to watch it in Jellyfin.');
     } else if (account.RestartRequired) {
       show('linked', 'Your account is linked. Ask your administrator to restart Jellyfin to make your Nebula channel appear.');
     } else {
@@ -149,9 +150,7 @@
     event.preventDefault();
     const form = event.target;
     run(form.querySelector('button'), async () => {
-      const account = await api('POST', 'Account', {
-        Email: form.email.value, Password: form.password.value, ApiKey: form.apiKey.value
-      });
+      const account = await api('POST', 'Account', { ApiKey: form.apiKey.value });
       form.reset();
       showAccount(account);
     });

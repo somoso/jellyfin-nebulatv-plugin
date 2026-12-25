@@ -6,7 +6,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <!-- The version is set by hand; asking git for it fails on newer repository formats. -->
     <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
-    <Version>1.0.0.0</Version>
+    <Version>1.0.1.0</Version>
     <JellyfinVersion>12.0.0</JellyfinVersion>
   </PropertyGroup>
 </Project>

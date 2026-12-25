@@ -12,7 +12,6 @@ sh "$here/make_media.sh" "$work/media"
 mkdir -p "$work/data/plugins"
 cp -r "$here"/../../artifacts/Nebula_* "$work/data/plugins/"
 python3 "$here/mock_nebula.py" 9911 "$work/media" & mock=$!
-export NEBULA_LOGIN_URL=http://127.0.0.1:9911/auth/login/
 export NEBULA_AUTHORIZATION_URL=http://127.0.0.1:9911/authorization/
 export NEBULA_CONTENT_URL=http://127.0.0.1:9911/
 "$@" --nowebclient --datadir "$work/data" --configdir "$work/config" --cachedir "$work/cache" --logdir "$work/log" \
