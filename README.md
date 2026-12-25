@@ -41,8 +41,9 @@ The key is kept in `plugins/configurations/Jellyfin.Plugin.Nebula.accounts.json`
 
 ## Good to know
 
-- **Privacy between users:** others don't see your channel, in search either, and can't play its videos with their own Jellyfin login. Jellyfin itself doesn't check who asks for an item by its id. The ids of your items can't be guessed, but someone who has learned one can look up that item's details, and some of Jellyfin's stream addresses work without a login. For a strict separation, turn off "Enable access to all channels" for the other users.
-- **Updating from 1.0.1:** Jellyfin creates the items in the channel anew. Watch progress is imported from Nebula again as you open the folders, unless importing is turned off in the settings. Favorites, and progress that Nebula doesn't have, are lost.
+- **Privacy between users:** others don't see your channel, in search either, and only you can play its videos. The ids and details of your items, such as titles and folders, are not guaranteed to stay private, though, as long as "Enable access to all channels" is on for other users: Jellyfin doesn't always check who is asking for them. Turning that off for the other users is what separates them from your channel.
+- **Players** need to send a login, as Jellyfin's own apps do. Server API keys work too, but addresses without a login don't, not for subtitles either.
+- **Updating from 1.0.1:** Jellyfin creates the items in the channel anew. Watch progress is imported from Nebula again as you open the folders, unless importing is turned off in the settings. Favorites, and progress that Nebula doesn't have, are lost. "Continue watching" stays empty until you open the folders.
 - **Channel names:** the channel is named after your Jellyfin user name when you first link. If another linked user has that name already, a number is added.
 - **Large folders** stop at 200 entries by default. Raise the limit in the settings.
 - **New videos** show up within 30 minutes by default, and progress from Nebula within 15 (the scheduled task "Import Nebula watch progress").

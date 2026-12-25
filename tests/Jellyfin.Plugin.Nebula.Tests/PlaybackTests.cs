@@ -28,27 +28,31 @@ public sealed class PlaybackTests : IDisposable
         var provider = new NebulaMediaSourceProvider(accounts, streams, http, NullLogger<NebulaMediaSourceProvider>.Instance);
         var item = new Video { Id = Guid.NewGuid(), ChannelId = Guid.NewGuid(), RunTimeTicks = 5, ExternalId = ItemPath.Root(alice).AppendVideo("1").ToString() };
 
-        async Task<int> CountAsync(Guid? caller)
+        async Task<int> CountAsync(HttpContext? request)
         {
-            http.HttpContext = caller is null ? null : new DefaultHttpContext
-            {
-                User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("Jellyfin-UserId", caller.Value.ToString("N"))]))
-            };
+            http.HttpContext = request;
             return (await provider.GetMediaSources(item, CancellationToken.None)).Count();
         }
 
-        Assert.Equal(0, await CountAsync(Guid.NewGuid()));
-        Assert.Equal(1, await CountAsync(alice.UserId));
-        Assert.Equal(0, await CountAsync(Guid.NewGuid()));
-        Assert.Equal(1, await CountAsync(alice.UserId));
-        Assert.Equal(1, await CountAsync(null));
-        Assert.Equal(1, await CountAsync(Guid.Empty)); // A server API key.
+        // Twice, as nobody may get what was loaded for the owner.
+        for (var i = 0; i < 2; i++)
+        {
+            Assert.Equal(0, await CountAsync(Request(Guid.NewGuid())));
+            Assert.Equal(0, await CountAsync(new DefaultHttpContext()));
+            Assert.Equal(0, await CountAsync(new DefaultHttpContext { Request = { Path = $"/Videos/{item.Id}/stream" } }));
+            Assert.Equal(0, await CountAsync(new DefaultHttpContext { Request = { Path = $"/Videos/{item.Id}/{item.Id:N}/Subtitles/0/0/Stream.vtt" } }));
+            Assert.Equal(0, await CountAsync(Request(Guid.Empty)));
+            Assert.Equal(0, await CountAsync(Request(alice.UserId, login: false)));
+            Assert.Equal(1, await CountAsync(Request(alice.UserId)));
+            Assert.Equal(1, await CountAsync(Request(Guid.Empty, apiKey: true)));
+            Assert.Equal(1, await CountAsync(null));
+        }
 
         var source = Assert.Single(await provider.GetMediaSources(item, CancellationToken.None));
         Assert.Equal((item.Id.ToString("N"), 5), (source.Id, source.RunTimeTicks));
 
         item.ExternalId = $"{alice.UserId:N}/v=1";
-        Assert.Equal(0, await CountAsync(alice.UserId));
+        Assert.Equal(0, await CountAsync(Request(alice.UserId)));
     }
 
     [Fact]
@@ -112,4 +116,11 @@ public sealed class PlaybackTests : IDisposable
         _clock.Advance(StreamTickets.IdleLifetime + TimeSpan.FromSeconds(1));
         Assert.Null(tickets.Redeem(second));
     }
+
+    private static DefaultHttpContext Request(Guid user, bool apiKey = false, bool login = true)
+        => new()
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim("Jellyfin-UserId", user.ToString("N")), new Claim("Jellyfin-IsApiKey", apiKey.ToString())], login ? "Jellyfin" : null))
+        };
 }

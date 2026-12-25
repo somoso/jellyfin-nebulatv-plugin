@@ -95,14 +95,28 @@ def sources_for(user, item_id):
     return answer["MediaSources"] if status == 200 else status
 
 
+def stream_answers(token=None):
+    """Gets the status of the requests for a stream that Jellyfin accepts without a login."""
+    paths = [f"/{kind}/{v0['Id']}/stream{rest}mediaSourceId={v0['Id']}" for kind, rest in (
+        ("Videos", ".ts?"), ("Videos", "?"), ("Videos", "?static=true&"), ("Videos", ".mp4?static=true&"), ("Audio", ".mp3?"), ("Audio", "?static=true&"))]
+    return [call(method, JELLYFIN + path, token=token, raw=True)[0] for path in paths for method in ("GET", "HEAD")]
+
+
+def refuses_streams(token=None):
+    return all(status >= 400 for status in stream_answers(token))
+
+
+check("requests without a login get no stream", refuses_streams(), stream_answers())
 check("others get no media source", sources_for(carol, v0["Id"]) == [], sources_for(carol, v0["Id"]))
 info = ok(alice.api("POST", f"/Items/{v0['Id']}/PlaybackInfo?userId={alice.id}&startTimeTicks=250000000&subtitleStreamIndex=0", PROFILE))
 check("nor after the owner played it", sources_for(carol, v0["Id"]) == [], sources_for(carol, v0["Id"]))
-stream = carol.api("GET", f"/Videos/{v0['Id']}/stream.ts?mediaSourceId={v0['Id']}", raw=True)
-check("nor a stream", stream[0] >= 400, stream[0])
+check("nor a stream", refuses_streams(carol.token), stream_answers(carol.token))
+check("nor do requests without a login", refuses_streams(), stream_answers())
 check("the owner still gets one", len(sources_for(alice, v0["Id"])) == 1)
-external_id = v0["UserData"]["Key"]
-check("item ids are made as expected", item_id("MediaBrowser.Controller.Entities.Video", external_id + A) == v0["Id"], external_id)
+# Jellyfin names either of an item's keys once there is progress for it, but always the first, the id from the plugin, before that.
+unwatched = next(v for v in latest if v["Name"] == "Video 12")
+external_id = unwatched["UserData"]["Key"]
+check("item ids are made as expected", item_id("MediaBrowser.Controller.Entities.Video", external_id + A) == unwatched["Id"], external_id)
 known = [item_id("MediaBrowser.Controller.Entities.Video", f"{alice.id}/following/v=video_episode:v0" + A),
          item_id("MediaBrowser.Controller.Entities.Folder", f"{alice.id}/following" + A)]
 check("items can't be found from public data", all(u.api("GET", f"/Items/{i}?userId={u.id}")[0] == 404 for u in (alice, carol) for i in known), known)
@@ -118,6 +132,17 @@ subtitle = next(s for s in sources[0]["MediaStreams"] if s["Type"] == "Subtitle"
 check("subtitles go through Jellyfin", subtitle["DeliveryUrl"].startswith("/Videos/"), subtitle)
 text = ok(call("GET", JELLYFIN + subtitle["DeliveryUrl"], raw=True)).decode()
 check("subtitles, joined", "Hello from Nebula" in text and "Second half" in text, text)
+check("subtitles need a login", call("GET", JELLYFIN + subtitle["DeliveryUrl"].split("?")[0], raw=True)[0] >= 400)
+check("streams still do after the owner's playback", refuses_streams() and refuses_streams(carol.token), (stream_answers(), stream_answers(carol.token)))
+file_profile = {"DeviceProfile": {**PROFILE["DeviceProfile"], "TranscodingProfiles": [
+    {"Type": "Video", "Container": "ts", "Protocol": "http", "VideoCodec": "h264", "AudioCodec": "aac", "Context": "Streaming"}]}}
+file = ok(alice.api("POST", f"/Items/{v0['Id']}/PlaybackInfo?userId={alice.id}", file_profile))["MediaSources"][0]["TranscodingUrl"]
+probe = subprocess.run(["ffmpeg", "-v", "error", "-i", JELLYFIN + file, "-t", "4", "-f", "null", "-"], capture_output=True, text=True, timeout=120)
+check("plays as a single file", "/stream" in file and probe.returncode == 0, (file, probe.stderr[-600:]))
+ok(alice.api("POST", "/Auth/Keys?app=e2e"))
+key = ok(alice.api("GET", "/Auth/Keys"))["Items"][0]["AccessToken"]
+played = call("POST", f"{JELLYFIN}/Items/{v0['Id']}/PlaybackInfo?userId={alice.id}", PROFILE, key)
+check("a server API key can play", played[0] == 200 and len(played[1]["MediaSources"]) == 1, played)
 check("tickets can't be guessed", call("GET", f"{JELLYFIN}/Nebula/Stream/{'0' * 64}/master.m3u8")[0] == 404)
 policy = ok(alice.api("GET", f"/Users/{carol.id}"))["Policy"]
 ok(alice.api("POST", f"/Users/{carol.id}/Policy", {**policy, "EnableAllChannels": False, "EnabledChannels": []}))
