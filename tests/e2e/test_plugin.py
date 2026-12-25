@@ -1,76 +1,12 @@
-"""Drives a real Jellyfin server running the plugin against mock_nebula.py. Needs a fresh data folder.
+"""Tests the plugin in a real Jellyfin server running against mock_nebula.py. Needs a fresh data folder.
 
 Usage: test_plugin.py JELLYFIN_URL MOCK_URL
 """
-import json, re, subprocess, sys, time
-from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+import json, subprocess, time
+from hashlib import md5
+from uuid import UUID
 
-JELLYFIN, MOCK = sys.argv[1:3]
-
-
-def call(method, url, body=None, token=None, raw=False):
-    auth = f'MediaBrowser Client="e2e", Device="e2e", DeviceId="e2e-{token or 0}", Version="1"' + (f', Token="{token}"' if token else "")
-    request = Request(url, None if body is None else json.dumps(body).encode(), {"Authorization": auth, "Content-Type": "application/json"}, method=method)
-    try:
-        with urlopen(request, timeout=120) as response:
-            data = response.read()
-            return response.status, data if raw else json.loads(data or b"null")
-    except HTTPError as error:
-        data = error.read()
-        try:
-            return error.code, json.loads(data)
-        except ValueError:
-            return error.code, data
-
-
-def ok(result):
-    assert result[0] in (200, 204), result
-    return result[1]
-
-
-def check(name, condition, detail=""):
-    print(("ok   " if condition else "FAIL ") + name, "" if condition else detail)
-    if not condition:
-        check.failed += 1
-
-
-check.failed = 0
-
-
-def wait(condition, seconds=20):
-    end = time.time() + seconds
-    while time.time() < end:
-        if condition():
-            return True
-        time.sleep(0.5)
-    return False
-
-
-class User:
-    def __init__(self, name, password):
-        login = ok(call("POST", f"{JELLYFIN}/Users/AuthenticateByName", {"Username": name, "Pw": password}))
-        self.name, self.id, self.token = name, login["User"]["Id"], login["AccessToken"]
-
-    def api(self, method, path, body=None, raw=False):
-        return call(method, JELLYFIN + path, body, self.token, raw)
-
-    def views(self):
-        return {v["Name"]: v["Id"] for v in ok(self.api("GET", f"/UserViews?userId={self.id}"))["Items"]}
-
-    def items(self, parent, extra=""):
-        return ok(self.api("GET", f"/Items?userId={self.id}&parentId={parent}&fields=Overview,ProviderIds,DateCreated{extra}"))["Items"]
-
-    def open(self, *names):
-        parent = self.views()[names[0]]
-        for name in names[1:]:
-            parent = next(i["Id"] for i in self.items(parent) if i["Name"] == name)
-        return self.items(parent)
-
-
-def state():
-    return ok(call("GET", MOCK + "/_state"))
-
+from client import JELLYFIN, MOCK, User, call, check, finish, ok, state, wait
 
 # --- Set up users
 for _ in range(60):
@@ -92,6 +28,8 @@ empty = alice.api("POST", "/Nebula/Account", {"ApiKey": " "})
 check("empty key is reported", empty[0] == 400, empty)
 unknown = alice.api("POST", "/Nebula/Account", {"ApiKey": "key-nobody"})
 check("unknown API key is reported", unknown[0] == 400 and "did not accept" in str(unknown[1]), unknown)
+malformed = alice.api("POST", "/Nebula/Account", {"ApiKey": "key%0Aalice"})
+check("malformed key is reported", malformed[0] == 400 and "did not accept" in str(malformed[1]), malformed)
 linked = alice.api("POST", "/Nebula/Account", {"ApiKey": 'nebula_auth.apiToken="key-alice"; other=1'})
 check("link with a copied cookie", linked == (200, {"Linked": True, "RestartRequired": False}), linked)
 linked = bob.api("POST", "/Nebula/Account", {"ApiKey": "key-bob"})
@@ -141,11 +79,47 @@ def resume():
 check("continue watching shows a video once", wait(lambda: [v["Name"] for v in resume()] == ["Video 0"], 5), [v["Name"] for v in resume()])
 
 # --- Playback
+def item_id(kind, name):
+    """Gets the id Jellyfin gives an item."""
+    return UUID(bytes_le=md5((kind + name + "16").encode("utf-16-le")).digest()).hex
+
+
 PROFILE = {"DeviceProfile": {
     "MaxStreamingBitrate": 20000000, "DirectPlayProfiles": [{"Type": "Video", "Container": "mp4", "VideoCodec": "h264", "AudioCodec": "aac"}],
     "TranscodingProfiles": [{"Type": "Video", "Container": "ts", "Protocol": "hls", "VideoCodec": "h264", "AudioCodec": "aac", "Context": "Streaming"}],
     "SubtitleProfiles": [{"Format": "vtt", "Method": "External"}]}}
+
+
+def sources_for(user, item_id):
+    status, answer = user.api("POST", f"/Items/{item_id}/PlaybackInfo?userId={user.id}", PROFILE)
+    return answer["MediaSources"] if status == 200 else status
+
+
+def stream_answers(token=None):
+    """Gets the status of the requests for a stream that Jellyfin accepts without a login."""
+    paths = [f"/{kind}/{v0['Id']}/stream{rest}mediaSourceId={v0['Id']}" for kind, rest in (
+        ("Videos", ".ts?"), ("Videos", "?"), ("Videos", "?static=true&"), ("Videos", ".mp4?static=true&"), ("Audio", ".mp3?"), ("Audio", "?static=true&"))]
+    return [call(method, JELLYFIN + path, token=token, raw=True)[0] for path in paths for method in ("GET", "HEAD")]
+
+
+def refuses_streams(token=None):
+    return all(status >= 400 for status in stream_answers(token))
+
+
+check("requests without a login get no stream", refuses_streams(), stream_answers())
+check("others get no media source", sources_for(carol, v0["Id"]) == [], sources_for(carol, v0["Id"]))
 info = ok(alice.api("POST", f"/Items/{v0['Id']}/PlaybackInfo?userId={alice.id}&startTimeTicks=250000000&subtitleStreamIndex=0", PROFILE))
+check("nor after the owner played it", sources_for(carol, v0["Id"]) == [], sources_for(carol, v0["Id"]))
+check("nor a stream", refuses_streams(carol.token), stream_answers(carol.token))
+check("nor do requests without a login", refuses_streams(), stream_answers())
+check("the owner still gets one", len(sources_for(alice, v0["Id"])) == 1)
+# Jellyfin names either of an item's keys once there is progress for it, but always the first, the id from the plugin, before that.
+unwatched = next(v for v in latest if v["Name"] == "Video 12")
+external_id = unwatched["UserData"]["Key"]
+check("item ids are made as expected", item_id("MediaBrowser.Controller.Entities.Video", external_id + A) == unwatched["Id"], external_id)
+known = [item_id("MediaBrowser.Controller.Entities.Video", f"{alice.id}/following/v=video_episode:v0" + A),
+         item_id("MediaBrowser.Controller.Entities.Folder", f"{alice.id}/following" + A)]
+check("items can't be found from public data", all(u.api("GET", f"/Items/{i}?userId={u.id}")[0] == 404 for u in (alice, carol) for i in known), known)
 sources = info["MediaSources"]
 check("one media source at the highest quality", len(sources) == 1 and sources[0]["MediaStreams"][0]["Height"] == 720, sources)
 check("no Nebula token in the media source", "e30." not in json.dumps(sources) and MOCK not in json.dumps(sources))
@@ -158,6 +132,17 @@ subtitle = next(s for s in sources[0]["MediaStreams"] if s["Type"] == "Subtitle"
 check("subtitles go through Jellyfin", subtitle["DeliveryUrl"].startswith("/Videos/"), subtitle)
 text = ok(call("GET", JELLYFIN + subtitle["DeliveryUrl"], raw=True)).decode()
 check("subtitles, joined", "Hello from Nebula" in text and "Second half" in text, text)
+check("subtitles need a login", call("GET", JELLYFIN + subtitle["DeliveryUrl"].split("?")[0], raw=True)[0] >= 400)
+check("streams still do after the owner's playback", refuses_streams() and refuses_streams(carol.token), (stream_answers(), stream_answers(carol.token)))
+file_profile = {"DeviceProfile": {**PROFILE["DeviceProfile"], "TranscodingProfiles": [
+    {"Type": "Video", "Container": "ts", "Protocol": "http", "VideoCodec": "h264", "AudioCodec": "aac", "Context": "Streaming"}]}}
+file = ok(alice.api("POST", f"/Items/{v0['Id']}/PlaybackInfo?userId={alice.id}", file_profile))["MediaSources"][0]["TranscodingUrl"]
+probe = subprocess.run(["ffmpeg", "-v", "error", "-i", JELLYFIN + file, "-t", "4", "-f", "null", "-"], capture_output=True, text=True, timeout=120)
+check("plays as a single file", "/stream" in file and probe.returncode == 0, (file, probe.stderr[-600:]))
+ok(alice.api("POST", "/Auth/Keys?app=e2e"))
+key = ok(alice.api("GET", "/Auth/Keys"))["Items"][0]["AccessToken"]
+played = call("POST", f"{JELLYFIN}/Items/{v0['Id']}/PlaybackInfo?userId={alice.id}", PROFILE, key)
+check("a server API key can play", played[0] == 200 and len(played[1]["MediaSources"]) == 1, played)
 check("tickets can't be guessed", call("GET", f"{JELLYFIN}/Nebula/Stream/{'0' * 64}/master.m3u8")[0] == 404)
 policy = ok(alice.api("GET", f"/Users/{carol.id}"))["Policy"]
 ok(alice.api("POST", f"/Users/{carol.id}/Policy", {**policy, "EnableAllChannels": False, "EnabledChannels": []}))
@@ -204,5 +189,15 @@ check("channel is gone after unlinking", bob.views() == {}, bob.views())
 ok(carol.api("POST", "/Nebula/Account", {"ApiKey": "key-bob"}))
 check("freed slot is reused", list(carol.views()) == ["Nebula (carol)"] and len(carol.open("Nebula (carol)", "Latest Videos")) == 40)
 
-print(f"\n{check.failed} failed")
-sys.exit(1 if check.failed else 0)
+
+# --- Names and limits
+ok(alice.api("POST", f"/Users?userId={alice.id}", {**ok(alice.api("GET", f"/Users/{alice.id}")), "Name": "alison"}))
+ok(alice.api("POST", "/Users/New", {"Name": "Alice", "Password": "b"}))
+namesake = User("Alice", "b")
+ok(namesake.api("POST", "/Nebula/Account", {"ApiKey": "key-bob"}))
+check("a name freed by renaming gets a channel of its own", (list(alice.views()), list(namesake.views())) == ([A], ["Nebula (Alice 2)"]), (alice.views(), namesake.views()))
+check("and its own videos", len(namesake.open("Nebula (Alice 2)", "Latest Videos")) == 40 and len(alice.open(A, "Latest Videos")) == 40)
+attempts = [bob.api("POST", "/Nebula/Account", {"ApiKey": "key-nobody"}) for _ in range(12)]
+check("too many attempts are refused", attempts[0][0] == 400 and attempts[-1][0] == 429 and "too often" in str(attempts[-1][1]), attempts)
+
+finish()

@@ -3,6 +3,7 @@ using Jellyfin.Plugin.Nebula.Api;
 using Jellyfin.Plugin.Nebula.Channels;
 using Jellyfin.Plugin.Nebula.Playback;
 using Jellyfin.Plugin.Nebula.Sync;
+using Jellyfin.Plugin.Nebula.Web;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Channels;
@@ -30,6 +31,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton(slots);
         serviceCollection.AddSingleton<NebulaClient>();
         serviceCollection.AddSingleton<StreamService>();
+        serviceCollection.AddSingleton<LinkLimiter>();
         serviceCollection.AddSingleton<CatalogService>();
         serviceCollection.AddSingleton<ProgressSyncService>();
         serviceCollection.AddHostedService(sp => sp.GetRequiredService<ProgressSyncService>());

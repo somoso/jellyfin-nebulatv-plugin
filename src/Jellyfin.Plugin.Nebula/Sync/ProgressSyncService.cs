@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.Nebula.Accounts;
 using Jellyfin.Plugin.Nebula.Api;
 using Jellyfin.Plugin.Nebula.Channels;
@@ -87,6 +88,15 @@ public sealed class ProgressSyncService(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        try
+        {
+            DeleteOutdatedItems();
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Could not remove outdated Nebula items");
+        }
+
         while (!stoppingToken.IsCancellationRequested)
         {
             await _signal.WaitAsync(_retryInterval, stoppingToken).ConfigureAwait(false);
@@ -101,6 +111,32 @@ public sealed class ProgressSyncService(
                 {
                     _recent.TryRemove(new(key, recent));
                 }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Deletes items whose ids were made without the account's secret, as version 1.0.1 did, or for an
+    /// account that is gone. Jellyfin only does so once the owner opens the channel.
+    /// </summary>
+    /// <remarks>
+    /// The new items get their progress from Nebula like any others. Nothing is sent there: Jellyfin
+    /// doesn't report a deletion as a change of progress, and <see cref="OnUserDataSaved"/> ignores such items.
+    /// </remarks>
+    private void DeleteOutdatedItems()
+    {
+        var channels = libraryManager
+            .GetItemList(new InternalItemsQuery { IncludeItemTypes = [BaseItemKind.Channel] })
+            .Where(c => c.Name.StartsWith("Nebula (", StringComparison.Ordinal));
+        foreach (var channel in channels)
+        {
+            // Everything else is in one of the folders at the top, and goes with it.
+            var outdated = libraryManager
+                .GetItemList(new InternalItemsQuery { ParentId = channel.Id })
+                .Where(i => ItemPath.GetUserId(i.ExternalId) is not null && ItemPath.TryParse(i.ExternalId, accounts) is null);
+            foreach (var item in outdated)
+            {
+                libraryManager.DeleteItem(item, new DeleteOptions { DeleteFileLocation = false }, false);
             }
         }
     }
@@ -148,10 +184,9 @@ public sealed class ProgressSyncService(
     private void OnUserDataSaved(object? sender, UserDataSaveEventArgs e)
     {
         if (!Plugin.Settings.PushProgress
-            || ItemPath.TryParse(e.Item.ExternalId) is not { VideoId: { } videoId } path
+            || ItemPath.TryParse(e.Item.ExternalId, accounts) is not { VideoId: { } videoId } path
             || !e.Item.ProviderIds.ContainsKey(Plugin.ProviderKey)
             || path.UserId != e.UserId
-            || accounts.Get(e.UserId) is null
             || PlayState.From(e.UserData, e.SaveReason) is not { } state)
         {
             return;
@@ -237,7 +272,7 @@ public sealed class ProgressSyncService(
 
         var copies = libraryManager
             .GetItemList(new InternalItemsQuery { HasAnyProviderIds = new Dictionary<string, string[]> { [Plugin.ProviderKey] = wanted } })
-            .Select(item => (Item: item, Path: ItemPath.TryParse(item.ExternalId)))
+            .Select(item => (Item: item, Path: ItemPath.TryParse(item.ExternalId, accounts)))
             .Where(x => x.Path?.UserId == userId && x.Path?.VideoId is not null)
             .ToLookup(x => x.Path!.Value.VideoId!, x => x.Item, StringComparer.Ordinal);
 

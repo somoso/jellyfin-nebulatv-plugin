@@ -14,6 +14,7 @@ namespace Jellyfin.Plugin.Nebula.Api;
 public sealed class NebulaClient(IHttpClientFactory httpClientFactory, AccountStore accounts)
 {
     private const int PageSize = 50;
+    private const int MaxApiKeyLength = 1024;
 
     private static readonly TimeSpan _requestTimeout = TimeSpan.FromSeconds(30);
 
@@ -22,7 +23,22 @@ public sealed class NebulaClient(IHttpClientFactory httpClientFactory, AccountSt
     private static readonly Uri _content = Endpoint("NEBULA_CONTENT_URL", "https://content.api.nebula.app/");
 
     private readonly ConcurrentDictionary<string, AccessToken> _tokens = new(StringComparer.Ordinal);
-    private readonly SemaphoreSlim _authorizeLock = new(1, 1);
+
+    /// <summary>The requests for a token that are under way, by API key.</summary>
+    private readonly Dictionary<string, Task<AccessToken>> _authorizations = new(StringComparer.Ordinal);
+    private readonly Lock _authorizationLock = new();
+
+    /// <summary>Gets how many keys something is held in memory for.</summary>
+    internal int KnownKeys
+    {
+        get
+        {
+            lock (_authorizationLock)
+            {
+                return _tokens.Keys.Union(_authorizations.Keys).Count();
+            }
+        }
+    }
 
     /// <summary>Checks that an API key belongs to a signed-in Nebula account.</summary>
     public Task VerifyApiKeyAsync(string apiKey, CancellationToken cancellationToken)
@@ -193,32 +209,49 @@ public sealed class NebulaClient(IHttpClientFactory httpClientFactory, AccountSt
     private string GetApiKey(Guid userId)
         => accounts.Get(userId)?.ApiKey ?? throw new NebulaAuthException("No Nebula account is linked.");
 
-    private async Task<AccessToken> GetTokenAsync(string apiKey, TimeSpan minimumLifetime, CancellationToken cancellationToken)
+    private Task<AccessToken> GetTokenAsync(string apiKey, TimeSpan minimumLifetime, CancellationToken cancellationToken)
     {
-        await _authorizeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        lock (_authorizationLock)
         {
             var now = DateTimeOffset.UtcNow;
             if (_tokens.TryGetValue(apiKey, out var cached)
                 && (cached.ExpiresAt - now > minimumLifetime || now - cached.IssuedAt < TimeSpan.FromSeconds(10)))
             {
-                return cached;
+                return Task.FromResult(cached);
             }
 
-            using var request = new HttpRequestMessage(HttpMethod.Post, _authorizationUrl);
-            if (!request.Headers.TryAddWithoutValidation("Authorization", $"Token {apiKey}"))
+            if (!_authorizations.TryGetValue(apiKey, out var authorization))
+            {
+                // Others may come to wait for it, so it goes on when this caller gives up.
+                authorization = Task.Run(() => AuthorizeAsync(apiKey), CancellationToken.None);
+                _authorizations[apiKey] = authorization;
+            }
+
+            return authorization.WaitAsync(cancellationToken);
+        }
+    }
+
+    private async Task<AccessToken> AuthorizeAsync(string apiKey)
+    {
+        try
+        {
+            // Anything else can't be a key, and could change the request.
+            if (apiKey.Length > MaxApiKeyLength || !apiKey.All(c => c is > ' ' and <= '~'))
             {
                 throw new NebulaAuthException("That is not a valid Nebula API key.");
             }
 
-            using var response = await SendAsync(request, cancellationToken).ConfigureAwait(false);
+            var now = DateTimeOffset.UtcNow;
+            using var request = new HttpRequestMessage(HttpMethod.Post, _authorizationUrl);
+            request.Headers.TryAddWithoutValidation("Authorization", $"Token {apiKey}");
+            using var response = await SendAsync(request, CancellationToken.None).ConfigureAwait(false);
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             {
                 throw new NebulaAuthException("Nebula no longer accepts this login. Link the account again.", response.StatusCode);
             }
 
             EnsureSuccess(response);
-            var authorization = await ReadAsync<AuthorizationResponse>(response, cancellationToken).ConfigureAwait(false);
+            var authorization = await ReadAsync<AuthorizationResponse>(response, CancellationToken.None).ConfigureAwait(false);
             var token = AccessToken.Parse(authorization.Token ?? string.Empty, now);
             if (token.IsAnonymous)
             {
@@ -226,12 +259,20 @@ public sealed class NebulaClient(IHttpClientFactory httpClientFactory, AccountSt
                 throw new NebulaAuthException("Nebula no longer accepts this login. Link the account again.");
             }
 
+            foreach (var expired in _tokens.Where(t => t.Value.ExpiresAt < now))
+            {
+                _tokens.TryRemove(expired);
+            }
+
             _tokens[apiKey] = token;
             return token;
         }
         finally
         {
-            _authorizeLock.Release();
+            lock (_authorizationLock)
+            {
+                _authorizations.Remove(apiKey);
+            }
         }
     }
 

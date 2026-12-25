@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
 using MediaBrowser.Common.Configuration;
 
@@ -13,9 +15,15 @@ public sealed class AccountStore
     public AccountStore(string path)
     {
         _path = path;
-        _accounts = File.Exists(path)
-            ? (JsonSerializer.Deserialize<List<NebulaAccount>>(File.ReadAllText(path)) ?? []).ToDictionary(a => a.UserId)
+        List<NebulaAccount> saved = File.Exists(path)
+            ? JsonSerializer.Deserialize<List<NebulaAccount>>(File.ReadAllText(path)) ?? []
             : [];
+        var accounts = Complete(saved);
+        _accounts = accounts.ToDictionary(a => a.UserId);
+        if (!accounts.SequenceEqual(saved))
+        {
+            Save(_accounts);
+        }
     }
 
     public static string GetPath(IApplicationPaths paths)
@@ -37,12 +45,21 @@ public sealed class AccountStore
         }
     }
 
-    public void Set(NebulaAccount account)
+    /// <summary>Links a user, who keeps their channel's name and item ids when linking again.</summary>
+    public NebulaAccount Link(Guid userId, string userName, string apiKey)
     {
         lock (_lock)
         {
-            Save(new Dictionary<Guid, NebulaAccount>(_accounts) { [account.UserId] = account });
-            _accounts[account.UserId] = account;
+            var existing = _accounts.GetValueOrDefault(userId);
+            var account = new NebulaAccount(
+                userId,
+                existing?.UserName ?? GetUniqueName(userName, _accounts.Values.Select(a => a.UserName)),
+                apiKey,
+                DateTime.UtcNow,
+                existing?.ItemSecret ?? CreateSecret());
+            Save(new Dictionary<Guid, NebulaAccount>(_accounts) { [userId] = account });
+            _accounts[userId] = account;
+            return account;
         }
     }
 
@@ -61,6 +78,50 @@ public sealed class AccountStore
             return _accounts.Remove(userId);
         }
     }
+
+    private static string CreateSecret() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+
+    /// <summary>Adds what accounts saved by earlier versions can lack: a secret, and a name of their own.</summary>
+    private static List<NebulaAccount> Complete(List<NebulaAccount> saved)
+    {
+        var names = saved.ConvertAll(a => a.UserName);
+        var used = new List<string>();
+        var accounts = new List<NebulaAccount>();
+        foreach (var account in saved.OrderBy(a => a.LinkedAt))
+        {
+            // Whoever linked first keeps a shared name, and nobody gets a name that is somebody else's.
+            var name = used.Exists(n => IsSameName(n, account.UserName))
+                ? GetUniqueName(account.UserName, names.Concat(used))
+                : account.UserName;
+            used.Add(name);
+            accounts.Add(account with
+            {
+                UserName = name,
+                ItemSecret = string.IsNullOrEmpty(account.ItemSecret) ? CreateSecret() : account.ItemSecret
+            });
+        }
+
+        return accounts;
+    }
+
+    private static string GetUniqueName(string name, IEnumerable<string> taken)
+    {
+        var others = taken.ToList();
+        var unique = name;
+        for (var i = 2; others.Exists(n => IsSameName(n, unique)); i++)
+        {
+            unique = string.Create(CultureInfo.InvariantCulture, $"{name} {i}");
+        }
+
+        return unique;
+    }
+
+    /// <summary>
+    /// Jellyfin compares channel names by their upper case in one place and by their lower case in
+    /// another, which isn't the same for every letter.
+    /// </summary>
+    private static bool IsSameName(string a, string b)
+        => string.Equals(a.ToLowerInvariant(), b.ToLowerInvariant(), StringComparison.OrdinalIgnoreCase);
 
     private void Save(Dictionary<Guid, NebulaAccount> accounts)
     {

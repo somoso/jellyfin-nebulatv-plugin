@@ -1,12 +1,10 @@
 using System.Globalization;
 using Jellyfin.Plugin.Nebula.Accounts;
 using Jellyfin.Plugin.Nebula.Api;
-using Jellyfin.Plugin.Nebula.Playback;
 using MediaBrowser.Controller.Channels;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Channels;
 using MediaBrowser.Model.Drawing;
-using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.Logging;
 
@@ -19,15 +17,16 @@ namespace Jellyfin.Plugin.Nebula.Channels;
 internal sealed class NebulaChannel(
     int slot,
     ChannelSlots slots,
+    AccountStore accounts,
     CatalogService catalog,
-    StreamService streams,
-    ILogger<NebulaChannel> logger) : IChannel, IHasCacheKey, IRequiresMediaInfoCallback
+    ILogger<NebulaChannel> logger) : IChannel, IHasCacheKey
 {
     private NebulaAccount? Account => slots.GetAccount(slot);
 
+    /// <summary>Gets the name, which is all that tells Jellyfin channels apart. Users' names are in brackets, so none matches a placeholder.</summary>
     public string Name => Account is { } account
         ? $"Nebula ({account.UserName})"
-        : string.Create(CultureInfo.InvariantCulture, $"Nebula (unused {slot + 1})");
+        : string.Create(CultureInfo.InvariantCulture, $"Nebula unused {slot + 1}");
 
     public string Description => "Your Nebula library and everything on Nebula.";
 
@@ -39,10 +38,12 @@ internal sealed class NebulaChannel(
     {
         get
         {
+            // Item ids are part of it, so that a listing with ids that no longer work isn't reused.
+            var account = Account;
             var period = TimeSpan.FromMinutes(Math.Clamp(Plugin.Settings.RefreshMinutes, 1, 180)).Ticks;
             return string.Create(
                 CultureInfo.InvariantCulture,
-                $"1-{Account?.LinkedAt.Ticks}-{Plugin.Settings.MaxItemsPerFolder}-{DateTime.UtcNow.Ticks / period}");
+                $"1-{account?.LinkedAt.Ticks}-{(account is null ? null : ItemPath.Root(account))}-{Plugin.Settings.MaxItemsPerFolder}-{DateTime.UtcNow.Ticks / period}");
         }
     }
 
@@ -75,7 +76,7 @@ internal sealed class NebulaChannel(
             throw new UnauthorizedAccessException("This Nebula channel belongs to another user.");
         }
 
-        var path = string.IsNullOrEmpty(query.FolderId) ? ItemPath.Root(account.UserId) : ItemPath.TryParse(query.FolderId);
+        var path = string.IsNullOrEmpty(query.FolderId) ? ItemPath.Root(account) : ItemPath.TryParse(query.FolderId, accounts);
         if (path is not { } folder || folder.UserId != account.UserId)
         {
             throw new ArgumentException("Unknown Nebula folder.");
@@ -91,16 +92,6 @@ internal sealed class NebulaChannel(
             logger.LogError("Could not load {Folder} from Nebula: {Reason}", folder.Last, ex.Message);
             throw;
         }
-    }
-
-    public async Task<IEnumerable<MediaSourceInfo>> GetChannelItemMediaInfo(string id, CancellationToken cancellationToken)
-    {
-        if (Account is not { } account || ItemPath.TryParse(id) is not { VideoId: { } videoId } path || path.UserId != account.UserId)
-        {
-            return [];
-        }
-
-        return [await streams.CreateMediaSourceAsync(account.UserId, videoId, cancellationToken).ConfigureAwait(false)];
     }
 
     public IEnumerable<ImageType> GetSupportedChannelImages() => [ImageType.Primary];

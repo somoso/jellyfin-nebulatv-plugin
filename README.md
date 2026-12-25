@@ -30,7 +30,9 @@ To install a build of your own instead, run `./package.sh` (needs the .NET 10 SD
 
 Every user opens `http://YOUR-JELLYFIN/Nebula/Link`, signs in to Jellyfin if asked, and pastes their Nebula key. The page explains where to find it: it is the cookie `nebula_auth.apiToken` in a browser that is signed in at nebula.tv. The channel then appears on their home screen. Administrators find the address and the settings under Dashboard → Plugins → Nebula.
 
+- Use HTTPS, unless you open the page on the server itself. Without it, others on the network could read the key while it is sent, and the page warns about that.
 - Jellyfin can't sign in with your email and password, because Nebula asks for a captcha.
+- After ten attempts within ten minutes, the page asks you to wait.
 - If the channel stops loading, the key may have expired. Sign in at nebula.tv again and link the new one.
 - Users who may only access selected channels need the new channel enabled in their user settings.
 - Three people can link an account between two server restarts. Beyond that, the page asks for a restart.
@@ -39,7 +41,10 @@ The key is kept in `plugins/configurations/Jellyfin.Plugin.Nebula.accounts.json`
 
 ## Good to know
 
-- **Privacy between users:** others don't see your channel, in search either. Jellyfin does not check this for requests made directly to its API with an item's id, though. For a strict separation, turn off "Enable access to all channels" for the other users.
+- **Privacy between users:** others don't see your channel, in search either, and only you can play its videos. The ids and details of your items, such as titles and folders, are not guaranteed to stay private, though, as long as "Enable access to all channels" is on for other users: Jellyfin doesn't always check who is asking for them. Turning that off for the other users is what separates them from your channel.
+- **Players** need to send a login, as Jellyfin's own apps do. Server API keys work too, but addresses without a login don't, not for subtitles either.
+- **Updating from 1.0.1:** Jellyfin creates the items in the channel anew. Watch progress is imported from Nebula again as you open the folders, unless importing is turned off in the settings. Favorites, and progress that Nebula doesn't have, are lost. "Continue watching" stays empty until you open the folders.
+- **Channel names:** the channel is named after your Jellyfin user name when you first link. If another linked user has that name already, a number is added.
 - **Large folders** stop at 200 entries by default. Raise the limit in the settings.
 - **New videos** show up within 30 minutes by default, and progress from Nebula within 15 (the scheduled task "Import Nebula watch progress").
 - **Short videos:** Jellyfin counts videos under 5 minutes as watched once they start playing, and doesn't keep a position in the first 5% of any video. Both can be changed under Dashboard → Playback → Resume.
@@ -51,6 +56,8 @@ The key is kept in `plugins/configurations/Jellyfin.Plugin.Nebula.accounts.json`
 ```bash
 dotnet test
 ```
+
+After changing a package, run `dotnet restore` and commit the changed `packages.lock.json` files. The release workflow only accepts what they list.
 
 The end-to-end tests run a real Jellyfin server against a stand-in for Nebula. They need `ffmpeg`, `python3` and a Jellyfin server:
 
@@ -70,6 +77,6 @@ tests/e2e/run.sh jellyfin
 ### Publish a release
 
 1. Raise `<Version>` in `Directory.Build.props` and merge it into `main`.
-2. On GitHub, open Actions → Publish → Run workflow on `main`. Pushing a tag such as `v1.0.1.0` does the same.
+2. On GitHub, open Actions → Publish → Run workflow on `main`. Pushing a tag such as `v1.0.2.0` does the same, if its commit is on `main`.
 
 The workflow runs the unit tests, creates the GitHub release and adds the version to the manifest that Jellyfin reads. Don't create the release by hand, as the workflow stops if it already exists. Each version can only be published once.

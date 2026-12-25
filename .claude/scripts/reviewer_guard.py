@@ -14,6 +14,10 @@ GIT_READS = {"diff", "log", "show", "status", "blame", "rev-parse"}
 # Options that write files or run programs. Git accepts shortened names, so match on the start.
 GIT_UNSAFE = ("--ou", "--ext", "--textc")
 REF = re.compile(r"[\w./][\w./-]*")
+# Outside single quotes, only characters that the shell passes on unchanged.
+PLAIN = re.compile(r"[A-Za-z0-9_./:=,@%+^ -]*")
+# jq can read environment variables, where tokens may be.
+JQ_UNSAFE = re.compile(r"^\s*-|env", re.IGNORECASE)
 
 
 def allowed(command):
@@ -22,8 +26,8 @@ def allowed(command):
         # A second terminator would end the text early and run what follows it.
         return "REVIEW" not in post["body"].split("\n")
 
-    # Single-quoted text is inert. Anything else that the shell would interpret is refused.
-    if re.search(r"""[;&|<>`$()\\"\n\r]""", re.sub(r"'[^']*'", "", command)):
+    # Single-quoted text is inert. The rest must hold nothing that the shell would expand.
+    if not PLAIN.fullmatch(re.sub(r"'[^']*'", "", command)):
         return False
     words = shlex.split(command)
 
@@ -39,7 +43,8 @@ def allowed(command):
         while rest:
             word = rest.pop(0)
             if word in ("--jq", "-q") and rest:
-                rest.pop(0)
+                if JQ_UNSAFE.search(rest.pop(0)):
+                    return False
             elif word != "--paginate":
                 paths.append(word)
         return len(paths) == 1 and re.match(r"/?repos/", paths[0]) is not None

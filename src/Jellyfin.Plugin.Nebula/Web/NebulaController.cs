@@ -1,5 +1,4 @@
 using System.ComponentModel.DataAnnotations;
-using System.Security.Claims;
 using Jellyfin.Plugin.Nebula.Accounts;
 using Jellyfin.Plugin.Nebula.Api;
 using Jellyfin.Plugin.Nebula.Playback;
@@ -21,6 +20,7 @@ public class NebulaController(
     NebulaClient client,
     StreamService streams,
     ProgressSyncService progressSync,
+    LinkLimiter limiter,
     IUserManager userManager,
     ILogger<NebulaController> logger) : ControllerBase
 {
@@ -52,18 +52,23 @@ public class NebulaController(
             return Forbid();
         }
 
+        var apiKey = CleanApiKey(request.ApiKey);
+        if (apiKey.Length == 0)
+        {
+            return BadRequest(new ErrorMessage("Paste your Nebula key."));
+        }
+
+        if (limiter.TryBegin(userId) is { } refusal)
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new ErrorMessage(refusal));
+        }
+
         try
         {
-            var apiKey = CleanApiKey(request.ApiKey);
-            if (apiKey.Length == 0)
-            {
-                return BadRequest(new ErrorMessage("Paste your Nebula key."));
-            }
-
             await client.VerifyApiKeyAsync(apiKey, cancellationToken).ConfigureAwait(false);
 
             Reset(userId);
-            accounts.Set(new NebulaAccount(userId, accounts.Get(userId)?.UserName ?? user.Username, apiKey, DateTime.UtcNow));
+            accounts.Link(userId, user.Username, apiKey);
             slots.Assign(userId);
             logger.LogInformation("Linked a Nebula account for user {User}", userId);
             return Ok(GetStatus(userId));
@@ -77,6 +82,10 @@ public class NebulaController(
         {
             logger.LogError("Could not link a Nebula account: {Reason}", ex.Message);
             return StatusCode(StatusCodes.Status502BadGateway, new ErrorMessage(ex.Message));
+        }
+        finally
+        {
+            limiter.End(userId);
         }
     }
 
@@ -150,9 +159,7 @@ public class NebulaController(
         return new AccountStatus(linked, linked && !slots.Assign(userId));
     }
 
-    /// <summary>Gets the calling user, or null for server API keys, which belong to nobody.</summary>
-    private Guid? GetUserId()
-        => Guid.TryParse(User.FindFirstValue("Jellyfin-UserId"), out var id) && id != Guid.Empty ? id : null;
+    private Guid? GetUserId() => NebulaMediaSourceProvider.GetUserId(User);
 
     /// <summary>What a user links with.</summary>
     public sealed record LinkRequest(string? ApiKey)
