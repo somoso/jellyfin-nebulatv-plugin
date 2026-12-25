@@ -11,13 +11,20 @@ This is an unofficial plugin, not affiliated with Nebula. It needs an active Neb
 
 ## Install
 
-Needs Jellyfin 12.0 or newer. To build it you need the .NET 10 SDK and Python 3:
+Needs Jellyfin 12.0 or newer.
 
-```bash
-./package.sh
-```
+1. In Jellyfin, open Dashboard → Plugins → Manage Repositories and add a repository with this address:
 
-Unpack `artifacts/nebula_VERSION.zip` into the `plugins` folder of Jellyfin's data folder (`/config/data/plugins` or `/config/plugins` in most Docker images, `/var/lib/jellyfin/plugins` on Linux) and restart Jellyfin.
+   ```
+   https://github.com/somoso/jellyfin-nebulatv-plugin/releases/latest/download/manifest.json
+   ```
+
+2. Find Nebula among the available plugins and install it.
+3. Restart Jellyfin.
+
+Jellyfin installs new versions by itself from then on, unless you turn off its plugin update task.
+
+To install a build of your own instead, run `./package.sh` (needs the .NET 10 SDK and Python 3), copy the folder `artifacts/Nebula_VERSION` into the `plugins` folder of Jellyfin's data folder, and restart.
 
 ## Link an account
 
@@ -58,3 +65,10 @@ tests/e2e/run.sh jellyfin
 | `Playback` | Playlists and subtitles for FFmpeg |
 | `Sync` | Watch progress in both directions |
 | `Web` | Account page, settings page and HTTP endpoints |
+
+### Publish a release
+
+1. Raise `<Version>` in `Directory.Build.props` and merge it into `main`.
+2. On GitHub, open Actions → Publish → Run workflow on `main`. Pushing a tag such as `v1.0.1.0` does the same.
+
+The workflow runs the unit tests, creates the GitHub release and adds the version to the manifest that Jellyfin reads. Don't create the release by hand, as the workflow stops if it already exists. Each version can only be published once.
