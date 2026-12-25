@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.RegularExpressions;
 using Jellyfin.Plugin.Nebula.Api;
@@ -15,12 +16,17 @@ namespace Jellyfin.Plugin.Nebula.Playback;
 /// </remarks>
 public sealed partial class StreamService(NebulaClient client, IServerApplicationHost applicationHost, TimeProvider? timeProvider = null)
 {
+    /// <summary>How long to reuse what is known about a video. Jellyfin asks for every segment it serves.</summary>
+    private static readonly TimeSpan _infoLifetime = TimeSpan.FromMinutes(5);
+
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly StreamTickets _tickets = new(timeProvider ?? TimeProvider.System);
+    private readonly ConcurrentDictionary<(Guid UserId, string VideoId), (HlsMaster Master, DateTimeOffset LoadedAt)> _info = new();
 
     /// <summary>Describes how to play a video.</summary>
     public async Task<MediaSourceInfo> CreateMediaSourceAsync(Guid userId, string videoId, CancellationToken cancellationToken)
     {
-        var master = await LoadAsync(userId, videoId, cancellationToken).ConfigureAwait(false);
+        var master = await GetInfoAsync(userId, videoId, cancellationToken).ConfigureAwait(false);
         var address = $"{applicationHost.GetApiUrlForLocalAccess()}/Nebula/Stream/{_tickets.Issue(userId, videoId)}";
 
         // Index -1 tells Jellyfin to let FFmpeg find the tracks, as their order isn't known up front.
@@ -116,6 +122,10 @@ public sealed partial class StreamService(NebulaClient client, IServerApplicatio
     public void Revoke(Guid userId)
     {
         _tickets.Revoke(userId);
+        foreach (var key in _info.Keys.Where(k => k.UserId == userId))
+        {
+            _info.TryRemove(key, out _);
+        }
     }
 
     /// <summary>Merges WebVTT segments, dropping repeated headers and cues that span two segments.</summary>
@@ -140,6 +150,24 @@ public sealed partial class StreamService(NebulaClient client, IServerApplicatio
 
     [GeneratedRegex("\n{2,}")]
     private static partial Regex BlankLineRegex();
+
+    private async Task<HlsMaster> GetInfoAsync(Guid userId, string videoId, CancellationToken cancellationToken)
+    {
+        var now = _time.GetUtcNow();
+        if (_info.TryGetValue((userId, videoId), out var known) && now - known.LoadedAt < _infoLifetime)
+        {
+            return known.Master;
+        }
+
+        foreach (var entry in _info.Where(e => now - e.Value.LoadedAt >= _infoLifetime))
+        {
+            _info.TryRemove(entry);
+        }
+
+        var master = await LoadAsync(userId, videoId, cancellationToken).ConfigureAwait(false);
+        _info[(userId, videoId)] = (master, now);
+        return master;
+    }
 
     private async Task<HlsMaster> LoadAsync(Guid userId, string videoId, CancellationToken cancellationToken)
     {

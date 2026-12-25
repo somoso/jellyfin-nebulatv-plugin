@@ -1,5 +1,4 @@
 using System.ComponentModel.DataAnnotations;
-using System.Security.Claims;
 using Jellyfin.Plugin.Nebula.Accounts;
 using Jellyfin.Plugin.Nebula.Api;
 using Jellyfin.Plugin.Nebula.Playback;
@@ -69,7 +68,7 @@ public class NebulaController(
             await client.VerifyApiKeyAsync(apiKey, cancellationToken).ConfigureAwait(false);
 
             Reset(userId);
-            accounts.Set(new NebulaAccount(userId, accounts.Get(userId)?.UserName ?? user.Username, apiKey, DateTime.UtcNow));
+            accounts.Link(userId, user.Username, apiKey);
             slots.Assign(userId);
             logger.LogInformation("Linked a Nebula account for user {User}", userId);
             return Ok(GetStatus(userId));
@@ -160,9 +159,7 @@ public class NebulaController(
         return new AccountStatus(linked, linked && !slots.Assign(userId));
     }
 
-    /// <summary>Gets the calling user, or null for server API keys, which belong to nobody.</summary>
-    private Guid? GetUserId()
-        => Guid.TryParse(User.FindFirstValue("Jellyfin-UserId"), out var id) && id != Guid.Empty ? id : null;
+    private Guid? GetUserId() => NebulaMediaSourceProvider.GetUserId(User);
 
     /// <summary>What a user links with.</summary>
     public sealed record LinkRequest(string? ApiKey)

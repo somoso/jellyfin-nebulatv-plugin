@@ -41,7 +41,9 @@ The key is kept in `plugins/configurations/Jellyfin.Plugin.Nebula.accounts.json`
 
 ## Good to know
 
-- **Privacy between users:** others don't see your channel, in search either. Jellyfin does not check this for requests made directly to its API with an item's id, though. For a strict separation, turn off "Enable access to all channels" for the other users.
+- **Privacy between users:** others don't see your channel, in search either, and can't play its videos with their own Jellyfin login. Jellyfin itself doesn't check who asks for an item by its id. The ids of your items can't be guessed, but someone who has learned one can look up that item's details, and some of Jellyfin's stream addresses work without a login. For a strict separation, turn off "Enable access to all channels" for the other users.
+- **Updating from 1.0.1:** Jellyfin creates the items in the channel anew. Watch progress is imported from Nebula again as you open the folders, unless importing is turned off in the settings. Favorites, and progress that Nebula doesn't have, are lost.
+- **Channel names:** the channel is named after your Jellyfin user name when you first link. If another linked user has that name already, a number is added.
 - **Large folders** stop at 200 entries by default. Raise the limit in the settings.
 - **New videos** show up within 30 minutes by default, and progress from Nebula within 15 (the scheduled task "Import Nebula watch progress").
 - **Short videos:** Jellyfin counts videos under 5 minutes as watched once they start playing, and doesn't keep a position in the first 5% of any video. Both can be changed under Dashboard → Playback → Resume.
