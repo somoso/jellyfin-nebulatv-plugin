@@ -50,7 +50,13 @@ jobs:
             echo "::error::This commit isn't on the default branch. Merge it first."
             exit 1
           fi
-          releases=$(gh release list --limit 1000 --json tagName --jq '.[].tagName')
+          if tagged=$(git rev-parse --verify --quiet "refs/tags/v$version^{commit}") && [ "$tagged" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::Tag v$version is on another commit. Raise <Version> in Directory.Build.props."
+            exit 1
+          fi
+          # A release made by hand has no manifest yet, and is filled in below.
+          releases=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(any(.assets[]; .name == "manifest.json")) | .tag_name')
           if printf '%s\n' "$releases" | grep -qxF "v$version"; then
             echo "::error::Version $version is already published. Raise <Version> in Directory.Build.props."
             exit 1
@@ -99,8 +105,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Earlier versions stay available, so start from the manifest of the latest release.
-          latest=$(gh release list --limit 1000 --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
+          # Earlier versions stay available, so start from the newest manifest.
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '[.[] | select(any(.assets[]; .name == "manifest.json"))] | sort_by(.published_at) | last | .tag_name // empty')
           if [ -n "$latest" ]; then
             gh release download "$latest" --pattern manifest.json --dir artifacts
           fi
@@ -112,5 +119,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v$VERSION" "artifacts/nebula_$VERSION.zip" artifacts/manifest.json \
-            --target "$GITHUB_SHA" --title "$VERSION" --generate-notes --latest
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            gh release upload "v$VERSION" "artifacts/nebula_$VERSION.zip" artifacts/manifest.json --clobber
+            gh release edit "v$VERSION" --latest --prerelease=false
+          else
+            gh release create "v$VERSION" "artifacts/nebula_$VERSION.zip" artifacts/manifest.json \
+              --target "$GITHUB_SHA" --title "$VERSION" --generate-notes --latest
+          fi

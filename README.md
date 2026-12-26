@@ -77,6 +77,6 @@ tests/e2e/run.sh jellyfin
 ### Publish a release
 
 1. Raise `<Version>` in `Directory.Build.props` and merge it into `main`.
-2. On GitHub, open Actions → Publish → Run workflow on `main`. Pushing a tag such as `v1.0.2.0` does the same, if its commit is on `main`.
+2. On GitHub, open Actions → Publish → Run workflow on `main`. Pushing a tag such as `v1.0.3.0` does the same, if its commit is on `main`.
 
-The workflow runs the unit tests, creates the GitHub release and adds the version to the manifest that Jellyfin reads. Don't create the release by hand, as the workflow stops if it already exists. Each version can only be published once.
+The workflow runs the unit tests, creates the GitHub release and adds the version to the manifest that Jellyfin reads. If you create the release on GitHub yourself, its tag has to be `v` and the version, and the workflow adds the files. Until it has finished, the manifest address doesn't work. Each version can only be published once.
