@@ -47,7 +47,7 @@ The key is kept in `plugins/configurations/Jellyfin.Plugin.Nebula.accounts.json`
 - **Channel names:** the channel is named after your Jellyfin user name when you first link. If another linked user has that name already, a number is added.
 - **Large folders** stop at 200 entries by default. Raise the limit in the settings.
 - **New videos** show up within 30 minutes by default, and progress from Nebula within 15 (the scheduled task "Import Nebula watch progress").
-- **Short videos:** Jellyfin counts videos under 5 minutes as watched once they start playing, and doesn't keep a position in the first 5% of any video. Both can be changed under Dashboard → Playback → Resume.
+- **Watched or not:** a video counts as watched from 90% on, and a position in the first 5% isn't kept. Both can be changed under Dashboard → Playback → Resume. The minimum length set there doesn't apply to Nebula videos.
 - **Playback** always goes through your server, which repackages the stream without re-encoding it when the player supports the format.
 - Podcasts and classes are not included.
 

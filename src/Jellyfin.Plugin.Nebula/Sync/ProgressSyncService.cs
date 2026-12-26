@@ -1,11 +1,14 @@
 using System.Collections.Concurrent;
 using System.Net;
 using Jellyfin.Data.Enums;
+using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.Nebula.Accounts;
 using Jellyfin.Plugin.Nebula.Api;
 using Jellyfin.Plugin.Nebula.Channels;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -19,6 +22,8 @@ public sealed class ProgressSyncService(
     ILibraryManager libraryManager,
     IUserManager userManager,
     IUserDataManager userDataManager,
+    ISessionManager sessionManager,
+    IServerConfigurationManager configuration,
     ILogger<ProgressSyncService> logger) : BackgroundService
 {
     /// <summary>Players report every few seconds, which is more often than Nebula needs to know.</summary>
@@ -35,18 +40,25 @@ public sealed class ProgressSyncService(
     /// <summary>The newest state of each video that Nebula has yet to receive.</summary>
     private readonly ConcurrentDictionary<VideoKey, Push> _pending = new();
     private readonly ConcurrentDictionary<VideoKey, (DateTime At, PlayState State)> _recent = new();
+
+    /// <summary>What is being played, with whether it counted as watched before and the last position reported.</summary>
+    private readonly ConcurrentDictionary<VideoKey, (bool WasPlayed, long Position)> _playing = new();
     private readonly SemaphoreSlim _signal = new(0, 1);
     private readonly CancellationTokenSource _stopping = new();
 
     public override Task StartAsync(CancellationToken cancellationToken)
     {
         userDataManager.UserDataSaved += OnUserDataSaved;
+        sessionManager.PlaybackProgress += OnPlaybackProgress;
+        sessionManager.PlaybackStopped += OnPlaybackStopped;
         return base.StartAsync(cancellationToken);
     }
 
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         userDataManager.UserDataSaved -= OnUserDataSaved;
+        sessionManager.PlaybackProgress -= OnPlaybackProgress;
+        sessionManager.PlaybackStopped -= OnPlaybackStopped;
         await _stopping.CancelAsync().ConfigureAwait(false);
         await base.StopAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -83,6 +95,11 @@ public sealed class ProgressSyncService(
         {
             _pending.TryRemove(key, out _);
             _recent.TryRemove(key, out _);
+        }
+
+        foreach (var key in _playing.Keys.Where(k => k.UserId == userId).ToList())
+        {
+            _playing.TryRemove(key, out _);
         }
     }
 
@@ -181,28 +198,122 @@ public sealed class ProgressSyncService(
         _pending.TryRemove(new(key, push));
     }
 
+    /// <summary>Gets which video of the user's own channel an item is, or null if it isn't one.</summary>
+    private VideoKey? GetKey(BaseItem? item, Guid userId)
+        => ItemPath.TryParse(item?.ExternalId, accounts) is { VideoId: { } videoId } path
+            && path.UserId == userId
+            && item!.ProviderIds.ContainsKey(Plugin.ProviderKey)
+                ? new VideoKey(userId, videoId)
+                : null;
+
     private void OnUserDataSaved(object? sender, UserDataSaveEventArgs e)
     {
-        if (!Plugin.Settings.PushProgress
-            || ItemPath.TryParse(e.Item.ExternalId, accounts) is not { VideoId: { } videoId } path
-            || !e.Item.ProviderIds.ContainsKey(Plugin.ProviderKey)
-            || path.UserId != e.UserId
-            || PlayState.From(e.UserData, e.SaveReason) is not { } state)
+        if (GetKey(e.Item, e.UserId) is not { } key)
         {
             return;
         }
 
-        var key = new VideoKey(e.UserId, videoId);
-        var now = DateTime.UtcNow;
-        if (e.SaveReason == UserDataSaveReason.PlaybackProgress
-            && _recent.TryGetValue(key, out var recent)
-            && (now - recent.At < _pushInterval || (state.Completed && recent.State.Completed)))
+        if (e.SaveReason == UserDataSaveReason.PlaybackStart)
+        {
+            _playing[key] = (e.UserData.Played, 0);
+        }
+        else if (PlayState.From(e.UserData, e.SaveReason) is { } state)
+        {
+            Queue(key, state, e.Item.Id);
+        }
+    }
+
+    private void OnPlaybackProgress(object? sender, PlaybackProgressEventArgs e) => OnPlayed(e, false);
+
+    private void OnPlaybackStopped(object? sender, PlaybackStopEventArgs e) => OnPlayed(e, true);
+
+    /// <summary>Works out what counts as watched from how far the player got.</summary>
+    /// <remarks>
+    /// Jellyfin's own answer can't be used. It marks a video as watched, however little of it was played, if
+    /// the player stops without giving a position, if the video is short, or if its length isn't known.
+    /// </remarks>
+    private void OnPlayed(PlaybackProgressEventArgs e, bool stopped)
+    {
+        try
+        {
+            foreach (var user in e.Users)
+            {
+                if (GetKey(e.Item, user.Id) is not { } key)
+                {
+                    continue;
+                }
+
+                var known = _playing.TryGetValue(key, out var playing);
+                var position = e.PlaybackPositionTicks ?? playing.Position;
+                if (stopped)
+                {
+                    _playing.TryRemove(key, out _);
+                }
+                else if (known)
+                {
+                    _playing[key] = playing with { Position = position };
+                }
+
+                if (e.IsAutomated)
+                {
+                    // Jellyfin's estimate between two reports from the player.
+                    continue;
+                }
+
+                var options = configuration.Configuration;
+                var state = PlayState.From(position, e.Item.RunTimeTicks, options.MinResumePct, options.MaxResumePct);
+                if (state is not { Completed: true } && Correct(user, e.Item, state, known && !playing.WasPlayed) && stopped)
+                {
+                    logger.LogInformation(
+                        "Jellyfin counted {Video} as watched at {Position} of {Length}, reported by {Client}. Corrected that",
+                        key.VideoId,
+                        TimeSpan.FromTicks(position),
+                        TimeSpan.FromTicks(e.Item.RunTimeTicks ?? 0),
+                        e.ClientName);
+                }
+
+                if (state is { } reached && (stopped || !IsTooSoon(key, reached)))
+                {
+                    Queue(key, reached, e.Item.Id);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            // Jellyfin's own handling of the playback goes on after this.
+            logger.LogError(ex, "Could not handle watch progress");
+        }
+    }
+
+    /// <summary>Takes back that Jellyfin marked a video as watched.</summary>
+    /// <returns>Whether that was necessary.</returns>
+    private bool Correct(User user, BaseItem item, PlayState? state, bool wasUnwatched)
+    {
+        // Too little to count leaves things as they were, and a video watched earlier stays watched.
+        if ((state is null && !wasUnwatched)
+            || userDataManager.GetUserData(user, item) is not { Played: true, PlaybackPositionTicks: 0 } data
+            || !(state ?? default).ApplyTo(data, DateTime.UtcNow))
+        {
+            return false;
+        }
+
+        userDataManager.SaveUserData(user, item, data, UserDataSaveReason.Import, CancellationToken.None);
+        return true;
+    }
+
+    private bool IsTooSoon(VideoKey key, PlayState state)
+        => _recent.TryGetValue(key, out var recent)
+            && (DateTime.UtcNow - recent.At < _pushInterval || (state.Completed && recent.State.Completed));
+
+    private void Queue(VideoKey key, PlayState state, Guid itemId)
+    {
+        if (!Plugin.Settings.PushProgress)
         {
             return;
         }
 
-        _recent[key] = (now, state);
-        _pending[key] = new Push(state, e.Item.Id);
+        _recent[key] = (DateTime.UtcNow, state);
+        _pending[key] = new Push(state, itemId);
         try
         {
             _signal.Release();

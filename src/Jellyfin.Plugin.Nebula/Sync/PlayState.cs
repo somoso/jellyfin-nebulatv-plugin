@@ -12,10 +12,34 @@ internal readonly record struct PlayState(bool Completed, int Seconds)
     /// <summary>Positions closer than this are the same, since Nebula only stores whole seconds.</summary>
     private static readonly TimeSpan _tolerance = TimeSpan.FromSeconds(2);
 
+    /// <summary>How much of a video of unknown length has to be watched before its position counts.</summary>
+    private static readonly TimeSpan _minimum = TimeSpan.FromSeconds(30);
+
     public static PlayState From(NebulaProgress progress)
         => progress.Completed == true ? new PlayState(true, 0) : new PlayState(false, (int)Math.Max(0, progress.Value ?? 0));
 
-    /// <summary>Gets the state to send to Nebula, or null if this change says nothing about watching.</summary>
+    /// <summary>Gets the state from how far a player got, or null if that is too little to count.</summary>
+    /// <param name="position">The position in ticks.</param>
+    /// <param name="length">The video's length in ticks, if known.</param>
+    /// <param name="minPercent">Up to where a position doesn't count.</param>
+    /// <param name="maxPercent">From where on a video counts as watched.</param>
+    public static PlayState? From(long position, long? length, int minPercent, int maxPercent)
+    {
+        var reached = new PlayState(false, (int)TimeSpan.FromTicks(position).TotalSeconds);
+        if (length is not > 0)
+        {
+            return position >= _minimum.Ticks ? reached : null;
+        }
+
+        var percent = 100m * position / length.Value;
+        return percent > maxPercent || position >= length - TimeSpan.TicksPerSecond ? new PlayState(true, 0)
+            : percent < minPercent || reached.Seconds == 0 ? null
+            : reached;
+    }
+
+    /// <summary>
+    /// Gets the state from a change made without playing the video, or null if it says nothing about watching.
+    /// </summary>
     public static PlayState? From(UserItemData data, UserDataSaveReason reason)
     {
         var seconds = (int)TimeSpan.FromTicks(data.PlaybackPositionTicks).TotalSeconds;
@@ -23,11 +47,8 @@ internal readonly record struct PlayState(bool Completed, int Seconds)
         {
             case UserDataSaveReason.TogglePlayed:
                 return data.Played ? new PlayState(true, 0) : new PlayState(false, seconds);
-            case UserDataSaveReason.PlaybackProgress:
-            case UserDataSaveReason.PlaybackFinished:
             case UserDataSaveReason.UpdateUserData:
-                // Jellyfin keeps the position at zero during the first few percent of a video. That is
-                // no reason to throw away the position Nebula has.
+                // Neither watched nor a position is no reason to throw away the position Nebula has.
                 return seconds > 0 ? new PlayState(false, seconds) : data.Played ? new PlayState(true, 0) : null;
             default:
                 return null;
