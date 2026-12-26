@@ -15,7 +15,7 @@ CHANNELS = [{"id": f"video_channel:c{i}", "slug": f"chan{i}", "title": f"Channel
 VIDEOS = [{
     "id": f"video_episode:v{i}", "slug": f"v{i}", "title": f"Video {i}", "description": f"Description {i}",
     "channel_title": f"Channel {i % 3}", "channel_slug": f"chan{i % 3}", "published_at": f"2026-01-{28 - i % 28:02}T12:00:00Z",
-    "duration": 600, "attributes": ["is_nebula_original"] if i % 5 == 0 else [],
+    "duration": {24: None, 27: 200}.get(i, 600), "attributes": ["is_nebula_original"] if i % 5 == 0 else [],
     "images": {"thumbnail": {"src": f"{BASE}/media/thumb.jpg"}}} for i in range(120)]
 FOLLOWING = {"alice": [0], "bob": [1]}
 PROGRESS = {"alice": {"video_episode:v0": {"value": 25, "completed": False}, "video_episode:v3": {"value": 600, "completed": True}}, "bob": {}}

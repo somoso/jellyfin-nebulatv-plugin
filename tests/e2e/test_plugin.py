@@ -166,6 +166,32 @@ other = next(v for v in alice.open(A, "Explore", "Latest on Nebula") if v["Name"
 check("continue watching shows the copy that was played", [v["Id"] for v in resume()] == [v0["Id"]], [v["Id"] for v in resume()])
 check("same video in another folder follows", other["Id"] != v0["Id"] and other["UserData"]["PlaybackPositionTicks"] == 2000000000, other["UserData"])
 
+
+
+def watch(name, positions, stop=True):
+    """Plays a video up to the last position in seconds, and returns what Jellyfin and Nebula then have."""
+    video = next(v for v in latest if v["Name"] == name)
+    played = {"ItemId": video["Id"], "MediaSourceId": video["Id"], "PlaySessionId": name, "PlayMethod": "Transcode", "CanSeek": True}
+    ok(alice.api("POST", "/Sessions/Playing", {**played, "PositionTicks": 0}))
+    for position in positions:
+        ok(alice.api("POST", "/Sessions/Playing/Progress", {**played, "PositionTicks": position * 10**7}))
+    ok(alice.api("POST", "/Sessions/Playing/Stopped", {**played, **({"PositionTicks": positions[-1] * 10**7} if stop else {})}))
+    time.sleep(2)
+    user_data = ok(alice.api("GET", f"/Items/{video['Id']}?userId={alice.id}"))["UserData"]
+    return user_data["Played"], user_data["PlaybackPositionTicks"] // 10**7, state()["progress"]["alice"].get("video_episode:v" + name.split()[1])
+
+
+for case, name, positions, stop, expected in (
+        ("partly watched", "Video 21", [0, 200], True, (False, 200, {"value": 200, "completed": False})),
+        ("partly watched, of unknown length", "Video 24", [0, 200], True, (False, 200, {"value": 200, "completed": False})),
+        ("partly watched, short", "Video 27", [0, 50], True, (False, 50, {"value": 50, "completed": False})),
+        ("partly watched, stopped without a position", "Video 30", [0, 200], False, (False, 200, {"value": 200, "completed": False})),
+        ("barely started, stopped without a position", "Video 33", [0, 5], False, (False, 0, None)),
+        ("watched", "Video 36", [0, 580], True, (True, 0, {"value": 0, "completed": True})),
+        ("watched before, barely started again", "Video 36", [0, 5], False, (True, 0, {"value": 0, "completed": True}))):
+    result = watch(name, positions, stop)
+    check(case, result == expected, result)
+
 v6 = next(v for v in latest if v["Name"] == "Video 6")
 ok(alice.api("POST", f"/UserPlayedItems/{v6['Id']}?userId={alice.id}"))
 check("mark watched", wait(lambda: state()["progress"]["alice"].get("video_episode:v6", {}).get("completed")), state()["log"])
